@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 import {
   canSend,
   generateOtp,
@@ -21,12 +21,6 @@ export async function POST(
   ctx: { params: Promise<{ token: string }> }
 ) {
   try {
-    if (!isSupabaseAdminConfigured) {
-      return NextResponse.json(
-        { error: "Server not configured" },
-        { status: 503 }
-      );
-    }
     const { token } = await ctx.params;
     const body = await request.json().catch(() => ({}));
     const phone = String(body.phone || "").replace(/\D/g, "");
@@ -41,11 +35,11 @@ export async function POST(
       );
     }
 
-    const { data: share } = await supabaseAdmin
-      .from("care_home_shares")
-      .select("id, authorized_phone, revoked_at, expires_at")
-      .eq("token", token)
-      .maybeSingle();
+    // Resolve the token only for an active resident share.
+    const share = await prisma.careHomeShare.findFirst({
+      where: { token, is_deleted: false, member: { is_deleted: false } },
+      select: { id: true, member_id: true, authorized_phone: true, revoked_at: true, expires_at: true },
+    });
 
     if (
       !share ||

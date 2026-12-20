@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 
 // Admin emails — set in Vercel env var (comma-separated)
@@ -8,7 +8,7 @@ function getAdminEmails(): string[] {
   return emails.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
 }
 
-// Verify admin from Supabase Auth token (via shared 30s auth cache)
+// Verify admin email against the signed-in Auth.js session.
 async function verifyAdmin(request: NextRequest): Promise<{ email: string } | null> {
   const authUser = await getUserFromRequest(request);
   if (!authUser?.email) return null;
@@ -21,22 +21,6 @@ async function verifyAdmin(request: NextRequest): Promise<{ email: string } | nu
   }
 
   return { email };
-}
-
-// Helper: count rows in a table with optional filter
-async function countRows(table: string, filter?: Record<string, unknown>): Promise<number> {
-  try {
-    let query = supabaseAdmin.from(table).select("*", { count: "exact", head: true });
-    if (filter) {
-      for (const [key, value] of Object.entries(filter)) {
-        query = query.eq(key, value);
-      }
-    }
-    const { count } = await query;
-    return count || 0;
-  } catch {
-    return 0;
-  }
 }
 
 // GET: Admin dashboard data
@@ -60,20 +44,16 @@ export async function GET(request: NextRequest) {
         newFeedback,
         totalFamilies,
       ] = await Promise.all([
-        countRows("members", { is_deleted: false }),
-        countRows("health_records", { is_deleted: false }),
-        countRows("medicines", { is_deleted: false }),
-        countRows("reminders", { is_deleted: false }),
-        countRows("feedback"),
-        countRows("feedback", { status: "new" }),
-        countRows("families"),
+        prisma.member.count({ where: { is_deleted: false } }),
+        prisma.healthRecord.count({ where: { is_deleted: false } }),
+        prisma.medicine.count({ where: { is_deleted: false } }),
+        prisma.reminder.count({ where: { is_deleted: false } }),
+        prisma.feedback.count(),
+        prisma.feedback.count({ where: { status: "new" } }),
+        prisma.family.count(),
       ]);
 
-      const { data: recentFeedback } = await supabaseAdmin
-        .from("feedback")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(5);
+      const recentFeedback = await prisma.feedback.findMany({ orderBy: { created_at: "desc" }, take: 5 });
 
       return NextResponse.json({
         stats: { totalMembers, totalRecords, totalMedicines, totalReminders, totalFeedback, newFeedback, totalFamilies },
@@ -82,12 +62,12 @@ export async function GET(request: NextRequest) {
     }
 
     if (section === "users") {
-      const { data: members } = await supabaseAdmin
-        .from("members")
-        .select("id, name, relation, gender, blood_group, user_id, created_at")
-        .eq("is_deleted", false)
-        .order("created_at", { ascending: false })
-        .limit(100);
+      const members = await prisma.member.findMany({
+        where: { is_deleted: false },
+        select: { id: true, name: true, relation: true, gender: true, blood_group: true, user_id: true, created_at: true },
+        orderBy: { created_at: "desc" },
+        take: 100,
+      });
       return NextResponse.json({ members: members || [] });
     }
 
@@ -95,14 +75,11 @@ export async function GET(request: NextRequest) {
       const status = searchParams.get("status") || undefined;
       const category = searchParams.get("category") || undefined;
 
-      // Single query with count — avoids 2 extra count queries
-      let query = supabaseAdmin.from("feedback").select("*", { count: "exact" }).order("created_at", { ascending: false }).limit(100);
-      if (status) query = query.eq("status", status);
-      if (category) query = query.eq("category", category);
-
-      const [{ data: feedback, count: total }, { count: newCount }] = await Promise.all([
-        query,
-        supabaseAdmin.from("feedback").select("*", { count: "exact", head: true }).eq("status", "new"),
+      const where = { status, category };
+      const [feedback, total, newCount] = await Promise.all([
+        prisma.feedback.findMany({ where, orderBy: { created_at: "desc" }, take: 100 }),
+        prisma.feedback.count({ where }),
+        prisma.feedback.count({ where: { status: "new" } }),
       ]);
 
       return NextResponse.json({
@@ -112,20 +89,25 @@ export async function GET(request: NextRequest) {
     }
 
     if (section === "families") {
-      const { data: families } = await supabaseAdmin
-        .from("families")
-        .select("*, family_members(*, users(email, name))")
-        .order("created_at", { ascending: false });
+      // Map Prisma relations to the existing dashboard field names.
+      const rows = await prisma.family.findMany({
+        include: { members: { include: { user: { select: { email: true, name: true } } } } },
+        orderBy: { created_at: "desc" },
+      });
+      const families = rows.map(({ members, ...family }) => ({
+        ...family, family_members: members.map(({ user, ...membership }) => ({ ...membership, users: user })),
+      }));
       return NextResponse.json({ families: families || [] });
     }
 
     if (section === "records") {
-      const { data: records } = await supabaseAdmin
-        .from("health_records")
-        .select("*, members(name)")
-        .eq("is_deleted", false)
-        .order("created_at", { ascending: false })
-        .limit(50);
+      const rows = await prisma.healthRecord.findMany({
+        where: { is_deleted: false },
+        include: { member: { select: { name: true } } },
+        orderBy: { created_at: "desc" },
+        take: 50,
+      });
+      const records = rows.map(({ member, ...record }) => ({ ...record, members: member }));
       return NextResponse.json({ records: records || [] });
     }
 
@@ -133,17 +115,11 @@ export async function GET(request: NextRequest) {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      // All counts in parallel — 4 queries instead of 4 sequential
-      const [
-        { count: totalCalls },
-        { count: todayCalls },
-        { count: successCalls },
-        { data: recentCalls },
-      ] = await Promise.all([
-        supabaseAdmin.from("api_usage").select("*", { count: "exact", head: true }),
-        supabaseAdmin.from("api_usage").select("*", { count: "exact", head: true }).gte("created_at", today.toISOString()),
-        supabaseAdmin.from("api_usage").select("*", { count: "exact", head: true }).eq("success", true),
-        supabaseAdmin.from("api_usage").select("*").order("created_at", { ascending: false }).limit(20),
+      const [totalCalls, todayCalls, successCalls, recentCalls] = await Promise.all([
+        prisma.apiUsage.count(),
+        prisma.apiUsage.count({ where: { created_at: { gte: today } } }),
+        prisma.apiUsage.count({ where: { success: true } }),
+        prisma.apiUsage.findMany({ orderBy: { created_at: "desc" }, take: 20 }),
       ]);
 
       const total = totalCalls || 0;
@@ -185,8 +161,7 @@ export async function PATCH(request: NextRequest) {
       if (status) updateData.status = status;
       if (admin_note !== undefined) updateData.admin_note = admin_note;
 
-      const { data, error } = await supabaseAdmin.from("feedback").update(updateData).eq("id", id).select().single();
-      if (error) throw error;
+      const data = await prisma.feedback.update({ where: { id }, data: updateData });
 
       return NextResponse.json({ success: true, feedback: data });
     }

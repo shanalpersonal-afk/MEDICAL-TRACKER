@@ -4,13 +4,13 @@
 
 - Version 0.1.0 (forked MediFamily baseline).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Typecheck passing, ready for local Google Login test once Neon and Google credentials are configured. The application has not been run locally in this step.
+- Status: Auth.js and core database routes use Prisma/Neon. Typecheck passing. Local database and Google login testing are pending; the additive care-home schema changes must be provisioned on Neon.
 
 ## Technology
 
 Next.js 16.1.7, React 19.2.3, TypeScript, Prisma 6.19.2, PostgreSQL (Neon), and Auth.js (`next-auth` 5.0.0-beta.32). Auth.js uses JWT sessions and the existing Prisma User table. Google Gemini supports AI, Tesseract.js supports OCR, and pdfjs-dist supports PDF processing. No charting library is listed in package.json.
 
-Dexie handles browser storage, Zustand handles app state, Zod validates data, and jsPDF creates PDFs. The Supabase packages `@supabase/ssr` and `@supabase/supabase-js` remain listed for the existing integration.
+Dexie handles browser storage, Zustand handles app state, Zod validates data, and jsPDF creates PDFs. The Supabase packages `@supabase/ssr` and `@supabase/supabase-js` remain listed as legacy dependencies pending cleanup.
 
 ## Environment variable names
 
@@ -18,7 +18,7 @@ Dexie handles browser storage, Zustand handles app state, Zod validates data, an
 - Neon PostgreSQL: `DATABASE_URL`, `DIRECT_URL`.
 - AI: `GOOGLE_AI_API_KEY`.
 - Admin access (optional): `ADMIN_EMAILS`.
-- Remaining Supabase database integration: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`. The old `JWT_SECRET` and Supabase anonymous key are no longer needed for app login.
+- Legacy Supabase environment names: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`. Migrated database routes use the Neon connection instead. No environment files were edited.
 
 Google OAuth must have `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI for local development. Auth.js uses the Google OAuth credentials and session secret from the environment. No secret values are included here.
 
@@ -32,7 +32,7 @@ Google OAuth must have `http://localhost:3000/api/auth/callback/google` as an au
 
 ## Database
 
-`prisma/schema.prisma` defines User, Family, FamilyMember, Member, HealthRecord, Medicine, Reminder, ReminderLog, ShareLink, ShareAccessLog, HealthMetric, Feedback, ActiveRule, RuleCandidate, UserOverride, and ApiUsage. The shared Prisma client is in `src/lib/db/prisma.ts`.
+`prisma/schema.prisma` defines User, Family, FamilyMember, Member, HealthRecord, Medicine, Reminder, ReminderLog, ShareLink, ShareAccessLog, HealthMetric, Feedback, ActiveRule, RuleCandidate, UserOverride, ApiUsage, Incident, and CareHomeShare. The shared Prisma client is in `src/lib/db/prisma.ts`.
 
 On Google sign-in, an existing User is matched using a verified Gmail or Google Workspace email. The original User ID is preserved, including its family and member relationships in the connected database. New users are created in the existing User table. There are no schema changes, so this auth migration does not require `npx prisma generate` or `npx prisma db push`. If Neon has an empty database, the existing schema must first be provisioned (for example, with `npx prisma db push`).
 
@@ -55,17 +55,16 @@ On Google sign-in, an existing User is matched using a verified Gmail or Google 
 | `src/app/admin/page.tsx` | `checkAdminSession`, `handleLogin`, `handleLogout` use Google authentication |
 | `src/app/api/auth/me/route.ts` | `GET` returns the authenticated database user |
 | `src/middleware.ts` | `getRateLimitConfig` allows routine session requests at the general API limit |
-| `src/lib/supabase/server.ts` | `getSupabaseAdminClient` initializes remaining database access only when requested |
+| `src/lib/supabase/server.ts` | Removed after its final database callers were migrated |
 
 Old email/password and OTP endpoints return a retired-flow response. The old Supabase callback and verify pages redirect to login. Auth.js handles OAuth callbacks and sign-out through its own API route.
 
 ## Known issues and next steps
 
-- Test Google login, logout, returning users, account switching, and onboarding locally.
-- As agreed, only authentication moved to Neon in this step. Family, member deletion, sync, onboarding lookup, sharing, and other database API routes still use Supabase data access. They need a separate Neon migration and existing data must retain its original IDs. The legacy admin override user directory still queries Supabase Auth.
-- Supabase database calls require the Supabase configuration until that migration is complete. Cloud family and health records cannot be considered fully supported on a Neon-only setup yet. Lab and extraction API authentication uses Auth.js through the shared helper, but end-to-end feature behavior has not been tested.
-- Inventory existing PDF storage integrations during the storage upgrade. No upload or storage code was migrated in this step.
-- After local Google login testing, migrate the remaining data access to Neon, then handle PDF storage and lab biomarker trend upgrades.
+- Apply the additive Prisma schema changes to Neon using a reviewed migration before testing. The local Prisma client was regenerated; no database schema or data was changed remotely in this step.
+- If existing data is needed, transfer it from Supabase to Neon preserving user, family, member, and dependent record IDs. Include existing care-home records and admin overrides. Test Google login/logout, returning users, account switching, onboarding, family membership, push/pull sync, member deletion, resident bulk import, and public share access locally.
+- Inventory PDF/image storage and existing stored URLs during the storage upgrade. No Supabase bucket calls were found in the scoped source scan.
+- Continue with PDF storage and lab biomarker trend upgrades after local integration testing.
 
 ## Auth test update (version 0.1.0)
 
@@ -73,4 +72,29 @@ Old email/password and OTP endpoints return a retired-flow response. The old Sup
 - New test groups: `Auth.js server session helpers` and `Auth.js client session compatibility` (12 passing cases). They verify identity mapping, missing sessions or required identity fields, optional profile defaults, and client session lookup/refresh.
 - Functions covered: `getAuthenticatedUser` in `src/lib/auth/session.ts`, `getAuthUser` in `src/lib/auth/jwt.ts`, and `createClient` / internal `getCompatibleSession` in `src/lib/supabase/client.ts`.
 - Verification: `npx vitest run src/__tests__/auth-flow.test.ts` passed (12 tests); `npm run typecheck` passed. Typecheck passing, ready for local Google Login test. Live OAuth has not been tested by these unit tests.
-- Next steps: Test Google login locally, then migrate remaining Supabase database APIs to Neon.
+- Next steps from that test update: Test Google login locally and migrate database APIs (code migration recorded below).
+
+## Core database migration (version 0.1.0)
+
+Migrated family/member/sync database queries from Supabase to Prisma/Neon, including onboarding, sharing, admin statistics, feedback, resident import, and care-home OTP access. Auth.js provides the signed-in Prisma identity through the existing session helper. Public share routes retain token/OTP authorization. Existing success payload keys, including sync `data`, `pushed`, `errors`, `failedIds` and `permanentFailedIds`, are retained.
+
+| File | Functions changed |
+| --- | --- |
+| `src/app/api/family/route.ts` | `GET`, `POST`: list, create, join and leave families; creator membership and leaving are transactional |
+| `src/app/api/members/[id]/route.ts` | `DELETE`: owner-only deletion of the member and dependent rows in one transaction |
+| `src/app/api/sync/route.ts` | `GET`, `POST`, `getSyncModel`, `visibleMembers`, `writeSyncRow`, `sanitizeItem`: allowlisted Prisma models, family visibility, parent ownership checks, quota checks and individual row failure reporting |
+| `src/lib/db/sync.ts` | `getAuthToken`: existing Auth.js compatibility session lookup clarified |
+| `src/app/api/check-onboarding/route.ts` | `GET`: find active self profile by signed-in user ID |
+| `src/app/api/share/[token]/route.ts` | `GET`: active share, scoped records/medicines and access logging |
+| `src/app/api/care-share/[token]/otp/route.ts`, `src/app/api/care-share/[token]/verify/route.ts` | `POST`: token/OTP share lookup, resident data and access timestamp |
+| `src/app/api/residents/bulk/route.ts` | `POST`: validated resident creation and transactional cap check |
+| `src/app/api/admin/route.ts` | `GET`, `PATCH`: dashboard statistics, related row shape mapping and feedback updates |
+| `src/app/api/admin/overrides/route.ts` | `GET`: search Prisma users by email |
+| `src/app/api/feedback/route.ts` | `GET`, `POST`, `PATCH`: feedback storage and admin operations; signed-in identity from session |
+| `src/app/api/keep-alive/route.ts` | `GET`: database health check using Prisma |
+| `prisma/schema.prisma` | Added resident profile fields, Incident and CareHomeShare models and member relations; existing tables retained |
+| `src/lib/supabase/server.ts` | Removed unused Supabase SDK server client |
+
+Remaining references: `src/lib/supabase/client.ts` and `src/lib/supabase/auth-cache.ts` are Auth.js adapters retained for the feature callers and auth tests. Client adapter callers include sync, AI extraction, quota badge, family/add, medicine/checker, AI doctor, health risk, lab insights/compare, visit prep, admin rules and resident bulk pages. Server adapter callers include family, members, sync, onboarding, admin/overrides, feedback, resident bulk, member and AI quota, visit prep, extract, AI doctor, lab insights and medicine info APIs. No SDK database imports or direct bucket calls remain in the scoped source. Legacy dependency declarations, Supabase CSP host, and historical comments are cleanup items for a later step.
+
+Status: Auth.js and core DB code now target Neon; Prisma Client generated successfully. `npm run typecheck` passed (single final verification check). Live Google OAuth and Neon queries have not been exercised. Apply the additive schema and migrate existing data with original IDs before treating the migration as live. Then test locally and address PDF/image storage.

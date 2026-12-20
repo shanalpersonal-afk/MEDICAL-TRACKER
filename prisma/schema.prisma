@@ -70,6 +70,11 @@ model Member {
   avatar_url              String?
   abha_number             String?
   abha_address            String?
+  is_resident             Boolean  @default(false)
+  room_no                 String?
+  admission_date          String?
+  discharged_at           String?
+  discharge_reason        String?
   is_deleted              Boolean  @default(false)
   created_at              DateTime @default(now())
   updated_at              DateTime @updatedAt
@@ -80,6 +85,8 @@ model Member {
   reminders      Reminder[]
   share_links    ShareLink[]
   health_metrics HealthMetric[]
+  incidents Incident[]
+  care_home_shares CareHomeShare[]
 
   @@index([user_id])
   @@map("members")
@@ -297,11 +304,10 @@ model RuleCandidate {
 // ============================================================
 // Admin user overrides — per-user tweaks set from the admin UI.
 // All fields nullable; NULL = "use the default for this user".
-// NOTE: user_id here is the Supabase auth UUID (auth.users.id),
-// NOT the Prisma User.id, because AI usage is keyed by Supabase auth.
+// User overrides and AI usage use the signed-in Prisma User.id.
 // ============================================================
 model UserOverride {
-  user_id          String   @id  // Supabase auth user UUID
+  user_id          String   @id  // Prisma user ID
   email            String?              // snapshot for admin UI readability
   ai_quota_limit   Int?                 // NULL=default (15), -1=unlimited, else custom
   member_cap       Int?                 // NULL=default (6),  -1=unlimited, else custom
@@ -333,4 +339,42 @@ model ApiUsage {
   @@index([feature])
   @@index([created_at])
   @@map("api_usage")
+}
+
+// Care-home incidents and phone-authorized resident shares.
+model Incident {
+  id           String   @id @default(uuid())
+  member_id    String
+  type         String
+  occurred_at  String
+  notes        String?
+  action_taken String?
+  caretaker_id String?
+  is_deleted   Boolean  @default(false)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  member Member @relation(fields: [member_id], references: [id])
+
+  @@index([member_id])
+  @@map("incidents")
+}
+
+model CareHomeShare {
+  id               String   @id @default(uuid())
+  member_id        String
+  token            String   @unique
+  authorized_phone String
+  expires_at       DateTime?
+  revoked_at       DateTime?
+  last_accessed_at DateTime?
+  created_by       String
+  is_deleted       Boolean  @default(false)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  member Member @relation(fields: [member_id], references: [id])
+
+  @@index([member_id])
+  @@map("care_home_shares")
 }

@@ -1,13 +1,10 @@
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 
-// This endpoint is called by Vercel Cron every 5 days
-// to prevent Supabase free tier from pausing
+// Report database connectivity for the existing scheduled health check.
 export async function GET() {
   try {
-    const { count } = await supabaseAdmin
-      .from("members")
-      .select("*", { count: "exact", head: true });
+    const count = await prisma.member.count();
 
     return NextResponse.json({
       status: "alive",

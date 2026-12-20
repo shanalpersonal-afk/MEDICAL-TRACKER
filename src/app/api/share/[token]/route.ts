@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 
 export async function GET(
   request: NextRequest,
@@ -13,15 +13,9 @@ export async function GET(
 
   try {
     // Find active, non-expired share link
-    const { data: shareLink } = await supabaseAdmin
-      .from("share_links")
-      .select("*")
-      .eq("token", token)
-      .eq("is_active", true)
-      .eq("is_deleted", false)
-      .gt("expires_at", new Date().toISOString())
-      .limit(1)
-      .single();
+    const shareLink = await prisma.shareLink.findFirst({
+      where: { token, is_active: true, is_deleted: false, expires_at: { gt: new Date() } },
+    });
 
     if (!shareLink) {
       return NextResponse.json(
@@ -31,43 +25,35 @@ export async function GET(
     }
 
     // Get member
-    const { data: member } = await supabaseAdmin
-      .from("members")
-      .select("name, blood_group, allergies, chronic_conditions, date_of_birth, gender")
-      .eq("id", shareLink.member_id)
-      .single();
+    const member = await prisma.member.findFirst({
+      where: { id: shareLink.member_id, is_deleted: false },
+      select: { name: true, blood_group: true, allergies: true, chronic_conditions: true, date_of_birth: true, gender: true },
+    });
 
     if (!member) {
       return NextResponse.json({ error: "Member not found" }, { status: 404 });
     }
 
-    // Get records
-    let recordQuery = supabaseAdmin
-      .from("health_records")
-      .select("id, type, title, doctor_name, hospital_name, visit_date, diagnosis, notes")
-      .eq("member_id", shareLink.member_id)
-      .eq("is_deleted", false)
-      .order("created_at", { ascending: false })
-      .limit(100);
+    // Restrict public data to this share's member and selected records.
+    const records = await prisma.healthRecord.findMany({
+      where: {
+        member_id: shareLink.member_id,
+        is_deleted: false,
+        ...(shareLink.record_ids.length ? { id: { in: shareLink.record_ids } } : {}),
+      },
+      select: { id: true, type: true, title: true, doctor_name: true, hospital_name: true, visit_date: true, diagnosis: true, notes: true },
+      orderBy: { created_at: "desc" },
+      take: 100,
+    });
+    const medicines = await prisma.medicine.findMany({
+      where: { member_id: shareLink.member_id, is_deleted: false },
+      select: { name: true, dosage: true, frequency: true, is_active: true },
+    });
 
-    if (shareLink.record_ids && shareLink.record_ids.length > 0) {
-      recordQuery = recordQuery.in("id", shareLink.record_ids);
-    }
-
-    const { data: records } = await recordQuery;
-
-    // Get medicines
-    const { data: medicines } = await supabaseAdmin
-      .from("medicines")
-      .select("name, dosage, frequency, is_active")
-      .eq("member_id", shareLink.member_id)
-      .eq("is_deleted", false);
-
-    // Log access (non-critical, fire-and-forget)
-    supabaseAdmin
-      .from("share_access_logs")
-      .insert({ share_link_id: shareLink.id })
-      .then(() => {});
+    // Record access without failing the read if audit logging fails.
+    await prisma.shareAccessLog.create({ data: { share_link_id: shareLink.id } }).catch((err) => {
+      console.error("Share access log failed:", err);
+    });
 
     return NextResponse.json({
       member: {

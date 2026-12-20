@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
-import { supabaseAdmin } from "@/lib/supabase/server";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { AI_FEATURES } from "@/constants/config";
 
@@ -21,7 +20,7 @@ async function verifyAdmin(request: NextRequest): Promise<{ email: string } | nu
 }
 
 // GET — list all overrides + search-by-email helper
-// ?search=foo@bar.com → looks up Supabase user (even if no override yet)
+// ?search=foo@bar.com → looks up Prisma user (even if no override yet)
 export async function GET(request: NextRequest) {
   const admin = await verifyAdmin(request);
   if (!admin) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -35,11 +34,13 @@ export async function GET(request: NextRequest) {
     take: 200,
   });
 
-  // Search: resolve email → Supabase user ID, even if no override exists
+  // Search: resolve email → Prisma user ID, even if no override exists
   let searchResult: { user_id: string; email: string | null } | null = null;
   if (search) {
-    const { data } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
-    const user = data?.users.find((u) => u.email?.toLowerCase() === search);
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: search, mode: "insensitive" } },
+      select: { id: true, email: true },
+    });
     if (user) searchResult = { user_id: user.id, email: user.email ?? null };
   }
 

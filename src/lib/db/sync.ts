@@ -25,7 +25,7 @@ const TABLES_TO_SYNC = [
   { local: "incidents", remote: "incidents" },
   { local: "careHomeShares", remote: "care_home_shares" },
   // Wellness tables are intentionally local-only until the Prisma schema
-  // + Supabase tables land in a follow-up. The feature works offline-first
+  // tables land in a follow-up. The feature works offline-first
   // on the current device either way.
 ] as const;
 
@@ -80,16 +80,16 @@ export async function syncAll(
   }
 }
 
-// Get Supabase access token for authenticated API calls
+// Read the Auth.js cookie-session marker for existing API calls.
 async function getAuthToken(): Promise<string | null> {
   try {
-    const supabase = createClient();
-    const { data } = await supabase.auth.getSession();
+    const sessionClient = createClient();
+    const { data } = await sessionClient.auth.getSession();
     if (data.session?.access_token) {
       // Check if token expires within 60s — if so, force a refresh
       const expiresAt = data.session.expires_at;
       if (expiresAt && expiresAt - Math.floor(Date.now() / 1000) < 60) {
-        const { data: refreshed } = await supabase.auth.refreshSession();
+        const { data: refreshed } = await sessionClient.auth.refreshSession();
         return refreshed.session?.access_token ?? data.session.access_token;
       }
       return data.session.access_token;
@@ -117,7 +117,7 @@ async function _doSync(force: boolean): Promise<SyncResult> {
   const result: SyncResult = { pushed: 0, pulled: 0, errors: [] };
 
   // ── EARLY GATE: if nothing to push and we pulled recently, skip entirely.
-  // This is the single biggest saving — idle tabs stop pinging Supabase
+  // This is the single biggest saving — idle tabs stop pinging the server
   // every interval tick when the user hasn't done anything. Push-on-mutation
   // and focus events still bypass this via the `force` flag.
   if (!force) {

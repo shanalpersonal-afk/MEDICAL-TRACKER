@@ -1,12 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 
 export async function GET(request: NextRequest) {
   try {
-    // Uses the shared 30s auth cache so repeated calls (onboarding mount,
-    // root redirect, addMember self-check) only verify the token once per
-    // half-minute window.
     const authUser = await getUserFromRequest(request);
     const userId = authUser?.userId ?? null;
 
@@ -14,15 +11,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ onboarded: false });
     }
 
-    // Use admin client to bypass RLS — user is already authenticated above
-    const { data: selfMember } = await supabaseAdmin
-      .from("members")
-      .select("id, name")
-      .eq("user_id", userId)
-      .eq("relation", "self")
-      .eq("is_deleted", false)
-      .limit(1)
-      .single();
+    // Find the signed-in user's active personal member profile.
+    const selfMember = await prisma.member.findFirst({
+      where: { user_id: userId, relation: "self", is_deleted: false },
+      select: { id: true, name: true },
+    });
 
     return NextResponse.json({
       onboarded: !!selfMember,

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 import { consumeOtp } from "@/lib/care-share-otp";
 
 /**
@@ -20,12 +20,6 @@ export async function POST(
   ctx: { params: Promise<{ token: string }> }
 ) {
   try {
-    if (!isSupabaseAdminConfigured) {
-      return NextResponse.json(
-        { error: "Server not configured" },
-        { status: 503 }
-      );
-    }
     const { token } = await ctx.params;
     const body = await request.json().catch(() => ({}));
     const phone = String(body.phone || "").replace(/\D/g, "");
@@ -44,11 +38,11 @@ export async function POST(
     }
 
     // Fetch share + resident
-    const { data: share } = await supabaseAdmin
-      .from("care_home_shares")
-      .select("id, member_id, authorized_phone, revoked_at, expires_at")
-      .eq("token", token)
-      .maybeSingle();
+    // Resolve the token only for an active resident share.
+    const share = await prisma.careHomeShare.findFirst({
+      where: { token, is_deleted: false, member: { is_deleted: false } },
+      select: { id: true, member_id: true, authorized_phone: true, revoked_at: true, expires_at: true },
+    });
 
     if (
       !share ||
@@ -60,72 +54,46 @@ export async function POST(
     }
 
     const memberId = share.member_id;
-    const { data: member } = await supabaseAdmin
-      .from("members")
-      .select(
-        "id, name, room_no, date_of_birth, blood_group, chronic_conditions, allergies, admission_date"
-      )
-      .eq("id", memberId)
-      .maybeSingle();
+    const member = await prisma.member.findFirst({
+      where: { id: memberId, is_deleted: false },
+      select: {
+        id: true, name: true, room_no: true, date_of_birth: true, blood_group: true,
+        chronic_conditions: true, allergies: true, admission_date: true,
+      },
+    });
     if (!member) {
       return NextResponse.json({ error: "Resident not found" }, { status: 404 });
     }
 
-    // Active meds
-    const { data: medicines } = await supabaseAdmin
-      .from("medicines")
-      .select("id, name, dosage, frequency, before_food, is_active")
-      .eq("member_id", memberId)
-      .eq("is_active", true)
-      .eq("is_deleted", false);
-
-    // Last 30 days of dose logs (joined client-side via reminder_id)
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400_000).toISOString();
-    const { data: reminders } = await supabaseAdmin
-      .from("reminders")
-      .select("id, medicine_name, time, dosage, before_food")
-      .eq("member_id", memberId)
-      .eq("is_deleted", false);
-    const reminderById = new Map(
-      (reminders || []).map((r: { id: string; [k: string]: unknown }) => [r.id, r])
-    );
-    const reminderIds = (reminders || []).map(
-      (r: { id: string }) => r.id
-    );
-    const { data: rawLogs } = reminderIds.length
-      ? await supabaseAdmin
-          .from("reminder_logs")
-          .select("id, reminder_id, scheduled_at, status, acted_at, created_at")
-          .in("reminder_id", reminderIds)
-          .gte("created_at", thirtyDaysAgo)
-          .order("created_at", { ascending: false })
-          .limit(200)
-      : { data: [] };
-    const logsTyped = (rawLogs || []) as Array<Record<string, unknown>>;
-    const logs = logsTyped.map((l) => {
-      const r = reminderById.get(l.reminder_id as string) as
-        | { medicine_name?: string }
-        | undefined;
-      return {
-        ...l,
-        medicine_name: r?.medicine_name || "Medicine",
-      };
+    // Load only the authorized resident's active medicines and recent history.
+    const medicines = await prisma.medicine.findMany({
+      where: { member_id: memberId, is_active: true, is_deleted: false },
+      select: { id: true, name: true, dosage: true, frequency: true, before_food: true, is_active: true },
+    });
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400_000);
+    const rawLogs = await prisma.reminderLog.findMany({
+      where: { reminder: { member_id: memberId, is_deleted: false }, created_at: { gte: thirtyDaysAgo } },
+      select: {
+        id: true, reminder_id: true, scheduled_at: true, status: true, acted_at: true, created_at: true,
+        reminder: { select: { medicine_name: true } },
+      },
+      orderBy: { created_at: "desc" },
+      take: 200,
+    });
+    const logs = rawLogs.map(({ reminder, ...log }) => ({
+      ...log, medicine_name: reminder.medicine_name || "Medicine",
+    }));
+    const incidents = await prisma.incident.findMany({
+      where: { member_id: memberId, is_deleted: false },
+      select: { id: true, type: true, occurred_at: true, notes: true, action_taken: true },
+      orderBy: { occurred_at: "desc" },
+      take: 20,
     });
 
-    // Recent incidents
-    const { data: incidents } = await supabaseAdmin
-      .from("incidents")
-      .select("id, type, occurred_at, notes, action_taken")
-      .eq("member_id", memberId)
-      .eq("is_deleted", false)
-      .order("occurred_at", { ascending: false })
-      .limit(20);
-
-    // Update last_accessed_at for the audit trail
-    await supabaseAdmin
-      .from("care_home_shares")
-      .update({ last_accessed_at: new Date().toISOString() })
-      .eq("id", share.id);
+    // Update the audit timestamp on the verified share.
+    await prisma.careHomeShare.update({
+      where: { id: share.id }, data: { last_accessed_at: new Date() },
+    });
 
     return NextResponse.json({
       resident: member,

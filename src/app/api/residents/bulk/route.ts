@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server";
+import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { getMemberQuotaStatus } from "@/lib/ai/quota";
 import { v4 as uuidv4 } from "uuid";
@@ -18,10 +18,7 @@ import { v4 as uuidv4 } from "uuid";
  *     cap are returned with a CAP_EXCEEDED error so the UI can offer a
  *     "remove some and retry" prompt instead of silently truncating.
  *
- * Atomicity: each row is upserted independently. We don't wrap in a
- * transaction because PostgREST's batch insert is already atomic per
- * row, and a partial success is more useful than "all 30 fail because
- * row 17 had a bad phone number."
+ * Validated rows are inserted together; rejected rows retain their CSV errors.
  */
 const VALID_BLOOD_GROUPS = new Set([
   "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-",
@@ -103,13 +100,6 @@ function normalizeDob(raw: string | undefined): string | undefined {
 
 export async function POST(request: NextRequest) {
   try {
-    if (!isSupabaseAdminConfigured) {
-      return NextResponse.json(
-        { error: "Server not configured" },
-        { status: 503 }
-      );
-    }
-
     const user = await getUserFromRequest(request);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -190,17 +180,15 @@ export async function POST(request: NextRequest) {
 
     let inserted = 0;
     if (inserts.length > 0) {
-      const { error: insertErr } = await supabaseAdmin
-        .from("members")
-        .insert(inserts);
-      if (insertErr) {
-        console.error("[bulk residents] insert failed:", insertErr.message);
-        return NextResponse.json(
-          { error: `Database error: ${insertErr.message}` },
-          { status: 500 }
-        );
+      const result = await prisma.$transaction(async (tx) => {
+        const active = await tx.member.count({ where: { user_id: user.userId, is_deleted: false } });
+        if (quota && !quota.unlimited && active + inserts.length > quota.limit) return null;
+        return tx.member.createMany({ data: inserts });
+      }, { isolationLevel: "Serializable" });
+      if (!result) {
+        return NextResponse.json({ error: "Member cap changed. Please retry the upload." }, { status: 409 });
       }
-      inserted = inserts.length;
+      inserted = result.count;
     }
 
     const result: BulkResult = {
