@@ -36,6 +36,14 @@ import { useMembers } from "@/hooks/use-members";
 import { useRecords } from "@/hooks/use-records";
 import { useHealthMetrics } from "@/hooks/use-health-metrics";
 import { handleQuotaError } from "@/lib/ai/quota-client";
+import { normalizeBiomarkerName, parseBiomarkerValue, splitBiomarkerResult } from "@/lib/lab/normalize";
+import {
+  buildReviewedLabRecord,
+  createReviewedBiomarker,
+  getReviewReportDate,
+  reviewedLabReportSchema,
+  type ReviewedBiomarker,
+} from "@/lib/lab/review";
 import { toast } from "sonner";
 
 /**
@@ -43,7 +51,7 @@ import { toast } from "sonner";
  * and auto-save them to healthMetrics so the Vitals page shows them.
  */
 async function autoSaveVitalsFromMarkers(
-  markers: LabMarker[],
+  markers: Pick<LabMarker, "name" | "value">[],
   memberId: string,
   reportDate: string,
   addMetric: (data: { member_id: string; type: "bp" | "sugar" | "temperature" | "spo2" | "weight"; value: Record<string, number>; recorded_at: string; notes?: string }) => Promise<string>
@@ -126,6 +134,9 @@ async function autoSaveVitalsFromMarkers(
 interface LabMarker {
   name: string;
   value: string;
+  unit?: string | null;
+  refLow?: number | null;
+  refHigh?: number | null;
   normal_range: string;
   status: "normal" | "low" | "high" | "critical";
   explanation: string;
@@ -161,11 +172,15 @@ export default function LabInsightsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [imageBlob, setImageBlob] = useState<Blob | null>(null);
+  const [imageBlob, setImageBlob] = useState<File | null>(null);
   const [insights, setInsights] = useState<LabInsight | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Review the extracted values before saving them to the member's records.
+  const [review, setReview] = useState<{ reportDate: string; labName: string; markers: ReviewedBiomarker[] } | null>(null);
+  const [hasMarkerEdits, setHasMarkerEdits] = useState(false);
+  const [pendingRecord, setPendingRecord] = useState<{ id: string; createdLocally: boolean } | null>(null);
   // Multi-page PDF progress state
   const [pageProgress, setPageProgress] = useState<{ current: number; total: number; stage: "rendering" | "analyzing" | "" }>({ current: 0, total: 0, stage: "" });
 
@@ -186,6 +201,30 @@ export default function LabInsightsPage() {
     [selectedMemberId]
   ) ?? 0;
 
+  function initializeLabReview(analysis: LabInsight) {
+    setInsights(analysis);
+    setReview({
+      reportDate: getReviewReportDate(analysis.report_date),
+      labName: analysis.lab_name || "",
+      markers: analysis.markers.filter((marker) => typeof marker?.name === "string" && marker.name.trim()).map(createReviewedBiomarker),
+    });
+    setHasMarkerEdits(false);
+  }
+
+  function updateReviewedBiomarker(index: number, field: "canonicalName" | "result" | "unit", value: string) {
+    setReview((previous) => previous ? {
+      ...previous,
+      markers: previous.markers.map((marker, position) => position === index ? {
+        ...marker,
+        [field]: value,
+        status: null,
+        explanation: "",
+        advice: "",
+      } : marker),
+    } : previous);
+    setHasMarkerEdits(true);
+  }
+
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -193,6 +232,9 @@ export default function LabInsightsPage() {
     setImageBlob(file);
     setSaved(false);
     setInsights(null);
+    setReview(null);
+    setHasMarkerEdits(false);
+    setPendingRecord(null);
     e.target.value = "";
 
     // Auto-select self member if only one
@@ -200,7 +242,7 @@ export default function LabInsightsPage() {
       setSelectedMemberId(members[0].id);
     }
 
-    if (file.type === "application/pdf") {
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
       setPreviewUrl(null);
       await analyzePdfReport(file);
     } else {
@@ -262,7 +304,11 @@ export default function LabInsightsPage() {
       }
 
       const data = await res.json();
-      setInsights(data);
+      if (!Array.isArray(data.markers) || !data.markers.some((marker: LabMarker) => typeof marker?.name === "string" && marker.name.trim())) {
+        toast.error("Couldn't read any markers from the report. Try a clearer scan.");
+        return;
+      }
+      initializeLabReview(data);
       if (data.patient_name) autoSelectMemberFromReport(data.patient_name);
 
       const abnormal = (data.markers || []).filter((m: LabMarker) => m.status !== "normal").length;
@@ -436,8 +482,8 @@ export default function LabInsightsPage() {
 
         if (Array.isArray(pageData.markers)) {
           for (const m of pageData.markers) {
-            if (!m || !m.name) continue;
-            const key = `${canonical(m.name)}|${canonical(m.value)}`;
+            if (!m || typeof m.name !== "string" || !m.name.trim()) continue;
+            const key = `${canonical(m.name)}|${String(m.value).trim().toLowerCase()}|${m.unit || ""}`;
             const existing = markersByKey.get(key);
             if (!existing) {
               markersByKey.set(key, m);
@@ -464,8 +510,9 @@ export default function LabInsightsPage() {
       // numeric markers with the same name but different values stay
       // separate (legitimate duplicates from re-tests).
       const isQualitativeRow = (m: LabMarker) => {
-        const r = (m.normal_range || "").trim();
-        return (r === "" || r === "-" || r === "—") && m.status === "normal";
+        const r = String(m.normal_range ?? "").trim();
+        const { result } = splitBiomarkerResult(String(m.value ?? ""), m.unit);
+        return (r === "" || r === "-" || r === "—") && m.status === "normal" && parseBiomarkerValue(result).value === null;
       };
       const qualitativeByName = new Map<string, LabMarker>();
       const merged: LabMarker[] = [];
@@ -507,7 +554,7 @@ export default function LabInsightsPage() {
 
       // Step 5: render extraction immediately so the user sees results
       // without waiting on the holistic summary call.
-      setInsights(aggregated);
+      initializeLabReview(aggregated);
       if (aggregated.patient_name) autoSelectMemberFromReport(aggregated.patient_name);
 
       const abnormal = aggregated.markers.filter((m) => m.status !== "normal").length;
@@ -564,11 +611,99 @@ export default function LabInsightsPage() {
   const resetAll = () => {
     setPreviewUrl(null);
     setInsights(null);
+    setReview(null);
+    setHasMarkerEdits(false);
+    setPendingRecord(null);
     setImageBlob(null);
     setSelectedMemberId("");
     setSaved(false);
     setSaving(false);
   };
+
+  // Keep the existing local record and attachment flow, then persist the
+  // reviewed biomarkers with the same record ID on the authenticated server.
+  async function saveReviewedReport() {
+    if (!selectedMemberId || !insights || !review || saving || isAnalyzing) return;
+    const parsed = reviewedLabReportSchema.safeParse({
+      ...review,
+      patientName: insights.patient_name || "",
+      summary: hasMarkerEdits ? "" : insights.summary || "",
+      patientSummary: hasMarkerEdits ? "" : insights.patient_summary || "",
+      urgentAttention: hasMarkerEdits ? [] : insights.urgent_attention || [],
+    });
+    if (!parsed.success) {
+      toast.error("Enter a valid report date and a name and result for every marker.");
+      return;
+    }
+
+    setSaving(true);
+    const report = parsed.data;
+    const recordFields = buildReviewedLabRecord(report);
+    try {
+      let recordId = pendingRecord?.id;
+      let createdLocally = pendingRecord?.createdLocally ?? false;
+      if (!recordId) {
+        const existingRecords = await db.records
+          .where("member_id")
+          .equals(selectedMemberId)
+          .filter((record) => !record.is_deleted && record.type === "lab_report"
+            && record.visit_date === report.reportDate
+            && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase())
+          .toArray();
+
+        // An identical local record can be retried if its cloud save failed.
+        const identicalRecord = existingRecords.find((record) => record.notes === recordFields.notes);
+        if (existingRecords.length && !identicalRecord) {
+          toast.error("This lab report is already saved (same date and lab).");
+          return;
+        }
+
+        const images = imageBlob ? [imageBlob] : undefined;
+        recordId = identicalRecord?.id ?? await addRecord({ member_id: selectedMemberId, ...recordFields }, images);
+        createdLocally = !identicalRecord;
+        setPendingRecord({ id: recordId, createdLocally });
+      }
+
+      const response = await fetch("/api/lab-insights/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report }),
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        toast.error(error.error || "Couldn't save biomarkers. Retry the save to finish syncing.");
+        return;
+      }
+
+      const savedReport = await response.json();
+      const memberName = members.find((member) => member.id === selectedMemberId)?.name || "member";
+      let savedVitals: string[] = [];
+      try {
+        // A repeated upload of a previously saved report must not add its vitals again.
+        if (createdLocally || !savedReport.previouslySaved) {
+          savedVitals = await autoSaveVitalsFromMarkers(report.markers.map((marker) => ({
+            name: normalizeBiomarkerName(marker.canonicalName),
+            value: [marker.result, marker.unit].filter(Boolean).join(" "),
+          })), selectedMemberId, report.reportDate, addMetric);
+        }
+      } catch (error) {
+        console.error("Lab vitals save failed:", error);
+        toast.warning("Report and biomarkers saved. Some vitals couldn't be saved.");
+      }
+      const vitalsMessage = savedVitals.length ? ` + ${savedVitals.join(", ")} added to Vitals` : "";
+      setSaved(true);
+      toast.success(`Lab report and biomarkers saved for ${memberName}${vitalsMessage}`, {
+        action: { label: "View", onClick: () => router.push(`/records/${recordId}`) },
+      });
+    } catch (error) {
+      console.error("Save failed:", error);
+      toast.error("Failed to save report. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const reviewLocked = isAnalyzing || saving || saved || Boolean(pendingRecord);
 
   return (
     <div>
@@ -660,7 +795,7 @@ export default function LabInsightsPage() {
         )}
 
         {/* Results */}
-        {insights && (
+        {insights && review && (
           <>
             {/* Report Header */}
             <Card>
@@ -679,11 +814,11 @@ export default function LabInsightsPage() {
                     {insights.patient_name && (
                       <p className="text-sm text-muted-foreground">Patient: {insights.patient_name}</p>
                     )}
-                    {insights.lab_name && (
-                      <p className="text-xs text-muted-foreground">{insights.lab_name}</p>
+                    {review.labName && (
+                      <p className="text-xs text-muted-foreground">{review.labName}</p>
                     )}
-                    {insights.report_date && (
-                      <p className="text-xs text-muted-foreground">Date: {insights.report_date}</p>
+                    {review.reportDate && (
+                      <p className="text-xs text-muted-foreground">Date: {review.reportDate}</p>
                     )}
                   </div>
                 </div>
@@ -693,7 +828,7 @@ export default function LabInsightsPage() {
             {/* Doctor's Note — AI-generated warm explanation, the headline
                 a patient reads first. Renders above urgent-attention so it
                 sets the tone before any red banner. */}
-            {insights.patient_summary && (
+            {!hasMarkerEdits && insights.patient_summary && (
               <Card className="border-primary/30 bg-primary/5">
                 <CardContent className="py-4">
                   <div className="flex items-center gap-2 mb-2">
@@ -710,7 +845,7 @@ export default function LabInsightsPage() {
             )}
 
             {/* Urgent Attention */}
-            {insights.urgent_attention && insights.urgent_attention.length > 0 && (
+            {!hasMarkerEdits && insights.urgent_attention && insights.urgent_attention.length > 0 && (
               <Card className="border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950">
                 <CardContent className="py-3">
                   <div className="flex items-center gap-2 mb-2">
@@ -729,7 +864,7 @@ export default function LabInsightsPage() {
             {/* One-line headline summary — kept as a quick stat strip below
                 the Doctor's Note. Hidden if patient_summary exists to avoid
                 redundancy. */}
-            {insights.summary && !insights.patient_summary && (
+            {!hasMarkerEdits && insights.summary && !insights.patient_summary && (
               <Card className="bg-muted/50">
                 <CardContent className="py-3">
                   <p className="text-sm">{insights.summary}</p>
@@ -738,10 +873,10 @@ export default function LabInsightsPage() {
             )}
 
             {/* Quick Stats */}
-            {insights.markers.length > 0 && (
+            {review.markers.length > 0 && (
               <div className="grid grid-cols-4 gap-2">
                 {["normal", "low", "high", "critical"].map((status) => {
-                  const count = insights.markers.filter((m) => m.status === status).length;
+                  const count = review.markers.filter((m) => m.status === status).length;
                   const config = statusColors[status as keyof typeof statusColors];
                   const Icon = config.icon;
                   return (
@@ -755,32 +890,76 @@ export default function LabInsightsPage() {
               </div>
             )}
 
-            {/* Markers List — sorted by severity (critical/high first, normal last) */}
+            {/* Review report metadata and the normalized results before saving. */}
+            <Card>
+              <CardContent className="space-y-3 py-4">
+                <h3 className="font-semibold text-sm">{saved ? "Report details" : "Review report details"}</h3>
+                {!saved && <p className="text-xs text-muted-foreground">Check the date, laboratory and extracted results against your original report before saving.</p>}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="space-y-1 text-xs font-medium">
+                    <span>Report date</span>
+                    <input type="date" required disabled={reviewLocked} value={review.reportDate}
+                      onChange={(event) => setReview((previous) => previous ? { ...previous, reportDate: event.target.value } : previous)}
+                      className="block min-h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium">
+                    <span>Lab name</span>
+                    <input type="text" disabled={reviewLocked} value={review.labName} placeholder="Laboratory name"
+                      onChange={(event) => setReview((previous) => previous ? { ...previous, labName: event.target.value } : previous)}
+                      className="block min-h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70" />
+                  </label>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Keep each printed name visible next to its editable canonical name. */}
             <div className="space-y-2">
-              {[...insights.markers].sort((a, b) => {
+              <h3 className="text-sm font-semibold">{saved ? "Biomarkers" : "Review biomarkers"} ({review.markers.length})</h3>
+              {hasMarkerEdits && <p className="text-xs text-muted-foreground">Edited results have no AI status or explanation. Check them against the printed reference ranges.</p>}
+              {review.markers.map((marker, index) => ({ marker, index })).sort((a, b) => {
                 const rank: Record<string, number> = { critical: 0, high: 1, low: 2, normal: 3 };
-                return (rank[a.status] ?? 4) - (rank[b.status] ?? 4);
-              }).map((marker, i) => {
-                const config = statusColors[marker.status] || statusColors.normal;
-                const Icon = config.icon;
+                // Keep the original row order stable while users type corrections.
+                const original = insights.markers;
+                return (rank[original[a.index]?.status] ?? 4) - (rank[original[b.index]?.status] ?? 4);
+              }).map(({ marker, index }) => {
+                const config = marker.status ? statusColors[marker.status] : null;
+                const Icon = config?.icon;
                 return (
-                  <Card key={i}>
-                    <CardContent className="py-3">
-                      <div className="flex items-start justify-between mb-1.5">
-                        <h4 className="text-sm font-semibold">{marker.name}</h4>
-                        <Badge className={`${config.color} text-[10px] gap-1`}>
-                          <Icon className="h-3 w-3" />
-                          {t(config.labelKey)}
-                        </Badge>
+                  <Card key={index}>
+                    <CardContent className="space-y-2 py-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs text-muted-foreground">Printed: <span className="font-medium text-foreground">{marker.originalName}</span></p>
+                        {config && Icon ? <Badge className={`${config.color} text-[10px] gap-1`}>
+                          <Icon className="h-3 w-3" /> {t(config.labelKey)}
+                        </Badge> : <Badge variant="outline" className="text-[10px]">Status unconfirmed</Badge>}
                       </div>
-                      <div className="flex items-baseline gap-2 mb-1.5">
-                        <span className="text-lg font-bold">{marker.value}</span>
-                        <span className="text-xs text-muted-foreground">
-                          ({t("lab.normal_range")}: {marker.normal_range})
-                        </span>
+                      <label className="block space-y-1 text-xs font-medium">
+                        <span>Canonical name</span>
+                        <input type="text" required disabled={reviewLocked} value={marker.canonicalName}
+                          onChange={(event) => updateReviewedBiomarker(index, "canonicalName", event.target.value)}
+                          onBlur={(event) => {
+                            const normalized = normalizeBiomarkerName(event.target.value);
+                            if (normalized !== event.target.value) updateReviewedBiomarker(index, "canonicalName", normalized);
+                          }}
+                          className="block min-h-10 w-full rounded-md border bg-background px-3 text-sm font-medium disabled:opacity-70" />
+                      </label>
+                      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
+                        <label className="space-y-1 text-xs font-medium">
+                          <span>Result</span>
+                          <input type="text" required disabled={reviewLocked} value={marker.result}
+                            onChange={(event) => updateReviewedBiomarker(index, "result", event.target.value)}
+                            className="block min-h-10 w-full rounded-md border bg-background px-3 text-sm font-semibold tabular-nums disabled:opacity-70" />
+                        </label>
+                        <label className="space-y-1 text-xs font-medium">
+                          <span>Unit</span>
+                          <input type="text" disabled={reviewLocked} value={marker.unit} placeholder="If printed"
+                            onChange={(event) => updateReviewedBiomarker(index, "unit", event.target.value)}
+                            className="block min-h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70" />
+                        </label>
                       </div>
-                      <p className="text-sm text-muted-foreground mb-1">{marker.explanation}</p>
-                      {marker.status !== "normal" && marker.advice && (
+                      <p className="text-xs text-muted-foreground">{t("lab.normal_range")}: {marker.normalRange || "—"}</p>
+                      {marker.explanation && <p className="text-sm text-muted-foreground">{marker.explanation}</p>}
+                      {marker.status && marker.status !== "normal" && marker.advice && (
                         <p className="text-xs bg-muted p-1.5 rounded">
                           💡 {marker.advice}
                         </p>
@@ -802,7 +981,7 @@ export default function LabInsightsPage() {
                     </span>
                   </div>
 
-                  <Select value={selectedMemberId} onValueChange={(v) => setSelectedMemberId(v || "")}>
+                  <Select disabled={reviewLocked} value={selectedMemberId} onValueChange={(v) => setSelectedMemberId(v || "")}>
                     <SelectTrigger>
                       <SelectValue placeholder="Select family member" />
                     </SelectTrigger>
@@ -815,105 +994,19 @@ export default function LabInsightsPage() {
                     </SelectContent>
                   </Select>
 
+                  {pendingRecord && !saving && (
+                    <p className="text-xs text-muted-foreground">The report is saved locally. Retry to finish saving its biomarkers to your account.</p>
+                  )}
+
                   <Button
                     className="w-full"
-                    disabled={!selectedMemberId || saving}
-                    onClick={async () => {
-                      if (!selectedMemberId || !insights) return;
-                      setSaving(true);
-                      try {
-                        const { db } = await import("@/lib/db/dexie");
-
-                        // ── Duplicate detection ──
-                        // Check if a lab report with same date + lab name already exists for this member
-                        const reportDate = insights.report_date || new Date().toISOString().split("T")[0];
-                        const existingRecords = await db.records
-                          .where("member_id")
-                          .equals(selectedMemberId)
-                          .filter((r) =>
-                            !r.is_deleted &&
-                            r.type === "lab_report" &&
-                            r.visit_date === reportDate &&
-                            (r.hospital_name || "").toLowerCase() === (insights.lab_name || "").toLowerCase()
-                          )
-                          .toArray();
-
-                        if (existingRecords.length > 0) {
-                          toast.error("This lab report is already saved (same date and lab). Skipping duplicate.");
-                          setSaving(false);
-                          return;
-                        }
-
-                        const title = insights.lab_name
-                          ? `${insights.lab_name} - Lab Report`
-                          : `Lab Report - ${reportDate}`;
-
-                        const abnormalMarkers = insights.markers
-                          .filter((m) => m.status !== "normal")
-                          .map((m) => `${m.name}: ${m.value} (${m.status})`)
-                          .join(", ");
-
-                        // Save full AI analysis as JSON in notes so it can be displayed later
-                        const fullAnalysis = JSON.stringify({
-                          _type: "lab_analysis_v1",
-                          markers: insights.markers,
-                          summary: insights.summary,
-                          urgent_attention: insights.urgent_attention,
-                          patient_name: insights.patient_name,
-                          lab_name: insights.lab_name,
-                          report_date: insights.report_date,
-                        });
-
-                        const images = imageBlob
-                          ? [new File([imageBlob], "lab-report.jpg", { type: imageBlob.type || "image/jpeg" })]
-                          : undefined;
-
-                        const recordId = await addRecord(
-                          {
-                            member_id: selectedMemberId,
-                            type: "lab_report",
-                            title,
-                            doctor_name: "",
-                            hospital_name: insights.lab_name || "",
-                            visit_date: reportDate,
-                            diagnosis: abnormalMarkers || "All markers normal",
-                            notes: fullAnalysis,
-                            tags: ["lab", "ai-analyzed"],
-                          },
-                          images
-                        );
-
-                        // Auto-extract vitals from lab markers and save to healthMetrics
-                        const savedVitals = await autoSaveVitalsFromMarkers(
-                          insights.markers,
-                          selectedMemberId,
-                          reportDate,
-                          addMetric
-                        );
-
-                        setSaved(true);
-                        const memberName = members.find((m) => m.id === selectedMemberId)?.name || "member";
-                        const vitalsMsg = savedVitals.length > 0
-                          ? ` + ${savedVitals.join(", ")} added to Vitals`
-                          : "";
-                        toast.success(`Lab report saved for ${memberName}${vitalsMsg}`, {
-                          action: {
-                            label: "View",
-                            onClick: () => router.push(`/records/${recordId}`),
-                          },
-                        });
-                      } catch (err) {
-                        console.error("Save failed:", err);
-                        toast.error("Failed to save report. Try again.");
-                      } finally {
-                        setSaving(false);
-                      }
-                    }}
+                    disabled={!selectedMemberId || !review.markers.length || !review.reportDate || saving || isAnalyzing}
+                    onClick={saveReviewedReport}
                   >
                     {saving ? (
                       <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</>
                     ) : (
-                      <><Save className="h-4 w-4 mr-2" />Save to Records</>
+                      <><Save className="h-4 w-4 mr-2" />{pendingRecord ? "Retry biomarker save" : "Save to Records"}</>
                     )}
                   </Button>
                 </CardContent>
@@ -952,7 +1045,7 @@ export default function LabInsightsPage() {
             )}
 
             {/* Actions */}
-            <Button variant="outline" className="w-full" onClick={resetAll}>
+            <Button variant="outline" className="w-full" disabled={saving || isAnalyzing} onClick={resetAll}>
               Analyze Another Report
             </Button>
 

@@ -29,6 +29,8 @@ EXTRACTION RULES (don't break these):
 7. Extract from ALL panels: CBC, LFT, KFT/RFT, Lipid, Thyroid, HbA1c, Biochemistry, Electrolytes, Urine, Iron, Vitamins, etc.
 8. Include absolute counts AND percentages for differential WBCs when both are printed.
 9. If the page shows no lab markers (disclaimer, signature, blank), return markers: [].
+10. Extract the visible laboratory name and report date from the header or footer. Use the report/result date (or collection date if no report date is visible), formatted YYYY-MM-DD. Return null for missing or ambiguous metadata, and never guess the date or lab name.
+11. Include the printed unit separately in "unit" (null when missing). Keep the original result string in "value", including text such as "Negative", "Reactive", or an inequality. Include numeric "refLow" and "refHigh" only for unambiguous printed reference limits. Use null for missing bounds or complex/qualitative ranges. Never invent or convert units or reference limits.
 
 STATUS:
 - "normal": value within the reference range
@@ -78,7 +80,7 @@ Include a marker ONLY if it meets BOTH:
 DO NOT include: WBC differential percentages slightly off range (lymphocytes 42% etc.), MPV / MCV / MCH / MCHC / RDW / PDW / PCT slightly off, Absolute Basophil Count low, mild SGOT/SGPT (within 1.5x upper limit), borderline cholesterol 200-239. An empty urgent_attention array is the CORRECT answer for a mostly-fine report — don't pad it.
 
 OUTPUT: single raw JSON, no markdown, no prose.
-{"patient_name":"exact name or null","report_date":"YYYY-MM-DD or null","lab_name":"exact lab name or null","markers":[{"name":"exact marker name as printed","value":"exact value with unit","normal_range":"exact range as printed","status":"normal|low|high|critical","explanation":"what this measures + why it might be off + how serious (for abnormal); short for normal","advice":"specific actionable next step for abnormal, empty string for normal"}],"summary":"2-3 sentence headline of what's important","patient_summary":"4-6 sentence warm doctor-explaining-to-patient paragraph (THIS is the main field a patient reads)","urgent_attention":["only markers meeting the strict criteria above — usually empty array"]}
+{"patient_name":"exact name or null","report_date":"YYYY-MM-DD or null","lab_name":"exact lab name or null","markers":[{"name":"exact marker name as printed","value":"exact value with unit","unit":"printed unit or null","normal_range":"exact range as printed","refLow":null,"refHigh":null,"status":"normal|low|high|critical","explanation":"what this measures + why it might be off + how serious (for abnormal); short for normal","advice":"specific actionable next step for abnormal, empty string for normal"}],"summary":"2-3 sentence headline of what's important","patient_summary":"4-6 sentence warm doctor-explaining-to-patient paragraph (THIS is the main field a patient reads)","urgent_attention":["only markers meeting the strict criteria above — usually empty array"]}
 
 Max 40 markers. Be thorough on extraction, generous on explanation for abnormal markers, brief on normal markers. The patient_summary is what the patient reads first — make it count.`;
 

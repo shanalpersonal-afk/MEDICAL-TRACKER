@@ -4,7 +4,7 @@
 
 - Version 0.1.0 (forked MediFamily baseline).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Typecheck passing, ready to re-test lab PDF upload.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Structured biomarker storage and review are implemented, Prisma Client generated, and typecheck passing. Ready for `npx prisma db push` and local testing.
 
 ## Technology
 
@@ -26,13 +26,13 @@ Google OAuth must have `http://localhost:3000/api/auth/callback/google` as an au
 
 - Authentication: `src/app/(auth)/login`, `onboarding`, `verify`, and `src/app/api/auth/[...nextauth]/route.ts`.
 - Family profiles: `src/app/(app)/family` includes member details, editing, insights, emergency information, and sharing.
-- Lab insights: `src/app/(app)/lab-insights/page.tsx` and `src/app/api/lab-insights/route.ts`.
+- Lab insights: `src/app/(app)/lab-insights/page.tsx`, `src/app/api/lab-insights/route.ts` (extraction, summary and comparison), and `src/app/api/lab-insights/save/route.ts` (reviewed report and biomarker persistence).
 - Lab extraction: `src/app/api/extract/route.ts`, `src/lib/ocr/tesseract.ts`, `src/lib/lab/normalize.ts`, `src/lib/ai/extract-prescription.ts`, and `src/lib/pdf/extract-pages.ts`.
 - Other API groups include family, members, AI doctor, medicine info, and sharing.
 
 ## Database
 
-`prisma/schema.prisma` defines User, Family, FamilyMember, Member, HealthRecord, Medicine, Reminder, ReminderLog, ShareLink, ShareAccessLog, HealthMetric, Feedback, ActiveRule, RuleCandidate, UserOverride, ApiUsage, Incident, and CareHomeShare. The shared Prisma client is in `src/lib/db/prisma.ts`.
+`prisma/schema.prisma` defines User, Family, FamilyMember, Member, HealthRecord, BiomarkerReading, Medicine, Reminder, ReminderLog, ShareLink, ShareAccessLog, HealthMetric, Feedback, ActiveRule, RuleCandidate, UserOverride, ApiUsage, Incident, and CareHomeShare. The shared Prisma client is in `src/lib/db/prisma.ts`.
 
 On Google sign-in, an existing User is matched using a verified Gmail or Google Workspace email. The original User ID is preserved, including its family and member relationships in the connected database. New users are created in the existing User table. There are no schema changes, so this auth migration does not require `npx prisma generate` or `npx prisma db push`. If Neon has an empty database, the existing schema must first be provisioned (for example, with `npx prisma db push`).
 
@@ -122,3 +122,30 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 - Modified constants: `VISION_MODELS` now tries `gemini-3.8-flash`, `gemini-3.6-flash`, then `gemini-3.5-flash-lite`. `TEXT_MODELS` now tries `gemini-3.5-flash-lite`, `gemini-3.8-flash`, then `gemini-3.6-flash`. Comments explain that the helper tries the models in order when a call fails. The existing `callGemini` function uses these lists for model fallback. No change to the lab-insights route or `.env` was needed.
 - Status: `npm run typecheck` passed. Ready to re-test lab PDF upload. Model availability was verified through the catalog; real extraction and generation remain to be tested.
 - Next steps: re-test real lab PDF extraction, then build structured biomarker storage and trend charts.
+
+## Structured biomarker storage and review (Step 4B, version 0.1.0)
+
+- Added the `BiomarkerReading` model, multi-lab normalization, and a review-before-save flow. Each reading links to the existing patient `Member` and optionally to `HealthRecord`. The `biomarker_readings` table stores report date, laboratory, canonical and printed names, numeric or textual result, unit, reference bounds, status and creation date. It is indexed by member, canonical name and report date, plus health record ID. Hard deletion of a parent member or linked record cascades to its readings.
+- Known aliases normalize to readable names (SGPT/alanine aminotransferase → ALT, SGOT/aspartate aminotransferase → AST, glycosylated hemoglobin → HbA1c, fasting blood sugar → Fasting Glucose, TSH → TSH). Original names and printed units remain available. Numeric values go into `value`; non-numeric or qualified results such as `Negative`, `Reactive` and `<5` go into `valueText` with a null numeric value. Units are preserved for future trend comparisons across labs.
+- The extraction prompt requests visible report dates, lab names, units and unambiguous reference bounds. Missing or invalid dates default to the device's current local date in review. The user can edit the date, lab name, canonical name, result and unit before saving. Edited marker statuses and AI explanations become unconfirmed, and the previous overall AI summary is cleared to avoid attaching outdated conclusions to corrected values.
+- Saving retains the browser's existing `addRecord` and attachment flow and posts reviewed data to `POST /api/lab-insights/save`. The endpoint checks the Auth.js session and requires `Member.user_id` to match the authenticated Prisma identity. It creates the matching HealthRecord if its local sync is still pending and transactionally replaces that record's structured readings, preserving existing attachment URLs. The same report ID can be retried without duplicating biomarker rows. Existing report JSON and selected vital saving are retained. If the structured request fails after the local record is saved, the current review screen offers a retry using that record ID.
+
+| File | New or modified functions / models |
+| --- | --- |
+| `prisma/schema.prisma` | `BiomarkerReading`, relations on `Member` and `HealthRecord` |
+| `src/lib/lab/normalize.ts` | Expanded `MARKER_ALIASES` and existing `normalizeMarkerName` lookup, added `normalizeBiomarkerName`, `parseBiomarkerValue`, `splitBiomarkerResult`, `parseBiomarkerReferenceRange` |
+| `src/lib/lab/review.ts` | `reviewedLabReportSchema`, `isValidReportDate`, `getReviewReportDate`, `createReviewedBiomarker`, `buildReviewedLabRecord`, `buildBiomarkerReadings` |
+| `src/app/api/lab-insights/route.ts` | `LAB_SYSTEM` extraction prompt/schema |
+| `src/app/(app)/lab-insights/page.tsx` | `initializeLabReview`, `updateReviewedBiomarker`, `saveReviewedReport`, `handleUpload`, `analyzeImageReport`, `analyzePdfReport`, `resetAll`, `autoSaveVitalsFromMarkers` input type and review UI |
+| `src/app/api/lab-insights/save/route.ts` | `POST`, `saveLabReportSchema` |
+
+- Verification: `npx prisma generate` passed, normalization/date/structured reading smoke checks passed, and `npm run typecheck` passed. Version 0.1.0 is ready for `npx prisma db push` and local testing. No remote database schema changes, real lab uploads or live Neon writes were performed in this step.
+- Next steps: push the schema to Neon, test saving two real reports from different labs/dates for one member including review corrections, verify structured rows and existing records in Neon, then build Step 4C (Trend Charts & AI Correlation Summary). Trend charts should handle differing units and exclude unchartable textual readings from numeric plots.
+
+## Lab Insights PDF save fix (version 0.1.0)
+
+- Bypassed image compression for PDF files in `src/hooks/use-records.ts`. Previously, `addRecord` passed the PDF attachment to `compressImage`, where the browser's `Image()` loader rejected it before the record or structured biomarkers could be saved. PDFs identified by MIME type or a case-insensitive `.pdf` filename are now retained in their original form. JPG, PNG and WebP uploads continue through the existing image compression routine.
+- Lab Insights retains the original uploaded file and recognizes PDF filenames as well as MIME types. The existing save API transaction persists the `HealthRecord` and associated `BiomarkerReading` rows to Neon once the local record save succeeds.
+- Modified functions and paths: `compressImage` in `src/hooks/use-records.ts`; `LabInsightsPage` (`handleUpload`, `saveReviewedReport`) in `src/app/(app)/lab-insights/page.tsx`.
+- Status: `npm run typecheck` passed. Version 0.1.0 is ready to test PDF save. Live PDF saves and Neon writes have yet to be verified.
+- Next steps: test saving two lab PDFs and verify both records and their structured readings in Neon, then build Step 4C: Trend Charts & AI Correlation.

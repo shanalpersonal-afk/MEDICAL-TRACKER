@@ -37,8 +37,8 @@ const MARKER_ALIASES: Record<string, string[]> = {
   pct: ["pct", "platelet haematocrit", "plateletcrit", "pct (platelet haematocrit)"],
 
   // ─── Diabetes / Glucose ──────────────────────────────────────────
-  hba1c: ["hba1c", "hba1c - glycated haemoglobin", "hba1c - glycated hb", "glycated hemoglobin", "glycated haemoglobin", "ghb", "a1c"],
-  fasting_glucose: ["fasting glucose", "fasting blood sugar", "fbs", "glucose fasting", "blood glucose fasting", "fasting plasma glucose"],
+  hba1c: ["hba1c", "hba1c - glycated haemoglobin", "hba1c - glycated hb", "glycated hemoglobin", "glycated haemoglobin", "glycosylated hemoglobin", "glycosylated haemoglobin", "glycosylated hemoglobin (hba1c)", "glycosylated haemoglobin (hba1c)", "hba1c (glycosylated hemoglobin)", "glycated hemoglobin (hba1c)", "glycated haemoglobin (hba1c)", "hemoglobin a1c", "haemoglobin a1c", "ghb", "a1c"],
+  fasting_glucose: ["fasting glucose", "fasting blood sugar", "fasting blood sugar (fbs)", "fasting glucose (fbs)", "fbs", "glucose fasting", "blood glucose fasting", "fasting plasma glucose"],
   pp_glucose: ["pp glucose", "post prandial glucose", "post prandial blood sugar", "ppbs", "postprandial glucose", "2hr pp glucose"],
   random_glucose: ["random glucose", "random blood sugar", "rbs", "glucose random"],
   mean_blood_glucose: ["mean blood glucose", "estimated average glucose", "eag"],
@@ -53,8 +53,8 @@ const MARKER_ALIASES: Record<string, string[]> = {
   chol_hdl_ratio: ["cholesterol / hdl ratio", "total cholesterol / hdl", "chol/hdl"],
 
   // ─── Liver (LFT) ────────────────────────────────────────────────
-  sgot: ["sgot", "ast", "aspartate transaminase", "aspartate aminotransferase", "sgot / ast", "sgot / ast (aspartate transaminase)"],
-  sgpt: ["sgpt", "alt", "alanine aminotransferase", "alanine transaminase", "sgpt / alt", "sgpt / alt (alanine aminotransferase)"],
+  sgot: ["sgot", "ast", "aspartate transaminase", "aspartate aminotransferase", "sgot / ast", "sgot / ast (aspartate transaminase)", "aspartate aminotransferase (ast)", "ast (sgot)", "sgot (ast)", "sgot (aspartate aminotransferase)", "ast (aspartate aminotransferase)"],
+  sgpt: ["sgpt", "alt", "alanine aminotransferase", "alanine transaminase", "sgpt / alt", "sgpt / alt (alanine aminotransferase)", "alanine aminotransferase (alt)", "alt (sgpt)", "sgpt (alt)", "sgpt (alanine aminotransferase)", "alt (alanine aminotransferase)"],
   alkaline_phosphatase: ["alkaline phosphatase", "alp", "alk phos"],
   bilirubin_total: ["total bilirubin", "bilirubin total", "bilirubin - total", "serum bilirubin total"],
   bilirubin_direct: ["direct bilirubin", "bilirubin direct", "conjugated bilirubin"],
@@ -75,7 +75,7 @@ const MARKER_ALIASES: Record<string, string[]> = {
   calcium: ["calcium", "serum calcium", "calcium total"],
 
   // ─── Thyroid ─────────────────────────────────────────────────────
-  tsh: ["tsh", "thyroid stimulating hormone", "thyroid stimulating hormone (tsh)"],
+  tsh: ["tsh", "thyroid stimulating hormone", "thyroid stimulating hormone (tsh)", "tsh (thyroid stimulating hormone)"],
   t3: ["t3", "total t3", "triiodothyronine"],
   t4: ["t4", "total t4", "thyroxine"],
   ft3: ["ft3", "free t3", "free triiodothyronine"],
@@ -89,12 +89,59 @@ const MARKER_ALIASES: Record<string, string[]> = {
   tibc: ["tibc", "total iron binding capacity"],
 };
 
+// Readable canonical names for structured readings, using the existing comparison keys.
+const CANONICAL_NAMES: Record<string, string> = {
+  hemoglobin: "Hemoglobin",
+  rbc_count: "RBC Count",
+  wbc_count: "WBC Count",
+  pcv: "PCV",
+  mcv: "MCV",
+  mch: "MCH",
+  mchc: "MCHC",
+  rdw: "RDW",
+  mpv: "MPV",
+  pdw: "PDW",
+  pct: "PCT",
+  hba1c: "HbA1c",
+  fasting_glucose: "Fasting Glucose",
+  pp_glucose: "Postprandial Glucose",
+  random_glucose: "Random Glucose",
+  ldl: "LDL",
+  hdl: "HDL",
+  vldl: "VLDL",
+  chol_hdl_ratio: "Cholesterol / HDL Ratio",
+  sgot: "AST",
+  sgpt: "ALT",
+  ggt: "GGT",
+  egfr: "eGFR",
+  tsh: "TSH",
+  t3: "T3",
+  t4: "T4",
+  ft3: "Free T3",
+  ft4: "Free T4",
+  tibc: "TIBC",
+  abs_neutrophils: "Absolute Neutrophil Count",
+  abs_lymphocytes: "Absolute Lymphocyte Count",
+  abs_monocytes: "Absolute Monocyte Count",
+  abs_eosinophils: "Absolute Eosinophil Count",
+  abs_basophils: "Absolute Basophil Count",
+  neutrophils_pct: "Neutrophils %",
+  lymphocytes_pct: "Lymphocytes %",
+  monocytes_pct: "Monocytes %",
+  eosinophils_pct: "Eosinophils %",
+  basophils_pct: "Basophils %",
+};
+
+function canonicalLabel(key: string): string {
+  return CANONICAL_NAMES[key] || key.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 // Build a reverse lookup: alias → canonical key.
 // Canonicalization strips all non-alphanumeric so "HbA1c", "HBA1C",
 // "hba1c - glycated hb" all match the same alias entry.
 const aliasToCanonical = new Map<string, string>();
 for (const [canonical, aliases] of Object.entries(MARKER_ALIASES)) {
-  for (const alias of aliases) {
+  for (const alias of [canonical, canonicalLabel(canonical), ...aliases]) {
     aliasToCanonical.set(canonicalize(alias), canonical);
   }
 }
@@ -112,6 +159,54 @@ function canonicalize(s: string): string {
 export function normalizeMarkerName(printed: string): string {
   const key = canonicalize(printed);
   return aliasToCanonical.get(key) || key;
+}
+
+/** Normalize names for storage while retaining the printed label separately. */
+export function normalizeBiomarkerName(printed: string): string {
+  const key = aliasToCanonical.get(canonicalize(printed));
+  return key ? canonicalLabel(key) : printed.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+// Only plain numeric results are chartable. Keep inequalities, ratios and text intact.
+const NUMBER_PATTERN = "[+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d{1,2}(?:,\\d{2})+,\\d{3}|\\d+)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|[+-]?\\.\\d+(?:[eE][+-]?\\d+)?";
+const EXACT_NUMBER = new RegExp(`^(?:${NUMBER_PATTERN})$`);
+const UNIT_PATTERN = "%|(?:[a-zA-Zµμ°]|10\\^)[a-zA-Zµμ°0-9^/(). -]*\\/[a-zA-Zµμ0-9^(). -]+|fL|pg|kg|g|mmHg|bpm|U|IU|°[CF]";
+const RESULT_WITH_UNIT = new RegExp(`^((?:[<>≤≥]=?\\s*)?(?:${NUMBER_PATTERN}))\\s*(${UNIT_PATTERN})$`, "i");
+
+export function parseBiomarkerValue(result: string): { value: number | null; valueText: string | null } {
+  const text = result.trim();
+  const number = EXACT_NUMBER.test(text) ? Number(text.replace(/,/g, "")) : NaN;
+  return Number.isFinite(number)
+    ? { value: number, valueText: null }
+    : { value: null, valueText: text || null };
+}
+
+/** Separate the printed unit from a result, including older combined values. */
+export function splitBiomarkerResult(printed: string, extractedUnit?: string | null): { result: string; unit: string } {
+  const value = printed.trim();
+  const unit = typeof extractedUnit === "string" ? extractedUnit.trim() : "";
+  if (unit) {
+    return { result: value.endsWith(unit) ? value.slice(0, -unit.length).trim() : value, unit };
+  }
+  const match = value.match(RESULT_WITH_UNIT);
+  return match ? { result: match[1].trim(), unit: match[2].trim() } : { result: value, unit: "" };
+}
+
+/** Parse only clear numeric reference ranges and one-sided limits. */
+export function parseBiomarkerReferenceRange(printed: string, unit?: string): { refLow: number | null; refHigh: number | null } {
+  const range = splitBiomarkerResult(printed, unit).result;
+  const interval = range.match(new RegExp(`^(${NUMBER_PATTERN})\\s*(?:[-–—]|to)\\s*(${NUMBER_PATTERN})$`, "i"));
+  if (interval) {
+    const refLow = parseBiomarkerValue(interval[1]).value;
+    const refHigh = parseBiomarkerValue(interval[2]).value;
+    if (refLow !== null && refHigh !== null && refLow <= refHigh) return { refLow, refHigh };
+  }
+  const limit = range.match(new RegExp(`^([<>≤≥])=?\\s*(${NUMBER_PATTERN})$`));
+  if (limit) {
+    const value = parseBiomarkerValue(limit[2]).value;
+    return /[>≥]/.test(limit[1]) ? { refLow: value, refHigh: null } : { refLow: null, refHigh: value };
+  }
+  return { refLow: null, refHigh: null };
 }
 
 /**

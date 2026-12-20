@@ -85,6 +85,7 @@ model Member {
   reminders      Reminder[]
   share_links    ShareLink[]
   health_metrics HealthMetric[]
+  biomarker_readings BiomarkerReading[]
   incidents Incident[]
   care_home_shares CareHomeShare[]
 
@@ -112,9 +113,34 @@ model HealthRecord {
 
   member    Member     @relation(fields: [member_id], references: [id])
   medicines Medicine[]
+  biomarker_readings BiomarkerReading[]
 
   @@index([member_id])
   @@map("health_records")
+}
+
+model BiomarkerReading {
+  id             String   @id @default(uuid())
+  memberId       String
+  healthRecordId String?
+  reportDate     DateTime
+  labName        String?
+  canonicalName  String
+  originalName   String
+  value          Float?
+  valueText      String?
+  unit           String?
+  refLow         Float?
+  refHigh        Float?
+  status         String?
+  createdAt      DateTime @default(now())
+
+  member       Member        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  healthRecord HealthRecord? @relation(fields: [healthRecordId], references: [id], onDelete: Cascade)
+
+  @@index([memberId, canonicalName, reportDate])
+  @@index([healthRecordId])
+  @@map("biomarker_readings")
 }
 
 model Medicine {

@@ -182,6 +182,11 @@ export function useRecordImageUrls(record: HealthRecord | undefined): string[] {
 }
 
 async function compressImage(file: File | Blob, maxSizeKB = 500): Promise<Blob> {
+  // PDFs are documents, so keep the original file without decoding it as an image.
+  if (file.type === "application/pdf" || (file instanceof File && /\.pdf$/i.test(file.name))) {
+    return file;
+  }
+
   const timeoutMs = 15000;
   return Promise.race([
     new Promise<Blob>((_, reject) =>
