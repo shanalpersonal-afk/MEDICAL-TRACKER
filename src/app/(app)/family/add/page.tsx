@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 type Relation = MemberFormData["relation"];
 
-// A1 design uses compact, familial labels. Maps to the full schema relation codes.
+// Family relationship choices use the saved relation codes and friendly labels.
 const RELATIONSHIPS: Array<{ id: Relation; label: string }> = [
   { id: "self", label: "Self" },
   { id: "spouse", label: "Spouse" },
@@ -22,6 +22,12 @@ const RELATIONSHIPS: Array<{ id: Relation; label: string }> = [
   { id: "daughter", label: "Daughter" },
   { id: "brother", label: "Brother" },
   { id: "sister", label: "Sister" },
+  { id: "mother_in_law", label: "Mother-in-Law" },
+  { id: "father_in_law", label: "Father-in-Law" },
+  { id: "grandfather", label: "Grandfather" },
+  { id: "grandmother", label: "Grandmother" },
+  { id: "uncle", label: "Uncle" },
+  { id: "aunt", label: "Aunt" },
   { id: "other", label: "Other" },
 ];
 
@@ -204,10 +210,9 @@ export default function AddMemberPage() {
               You&apos;ve added all {quota.limit} family members
             </h1>
             <p className="text-[14px] text-muted-foreground leading-relaxed max-w-md mx-auto">
-              The Family plan covers up to {quota.limit} people — typically
-              you, your spouse, kids, and parents. Need to add more (extended
-              family, in-laws, grandparents)? Drop us a line and we&apos;ll
-              bump your limit.
+              The Family plan covers up to {quota.limit} people, including
+              extended family, in-laws and grandparents. Need more slots?
+              Drop us a line and we&apos;ll bump your limit.
             </p>
           </div>
 

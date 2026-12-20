@@ -149,3 +149,21 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 - Modified functions and paths: `compressImage` in `src/hooks/use-records.ts`; `LabInsightsPage` (`handleUpload`, `saveReviewedReport`) in `src/app/(app)/lab-insights/page.tsx`.
 - Status: `npm run typecheck` passed. Version 0.1.0 is ready to test PDF save. Live PDF saves and Neon writes have yet to be verified.
 - Next steps: test saving two lab PDFs and verify both records and their structured readings in Neon, then build Step 4C: Trend Charts & AI Correlation.
+
+## Family member limit and extended relationships (version 0.1.0)
+
+- Raised the default family member limit from 6 to 20 active profiles per account. The member-quota API and the server-side sync creation check use the same shared constant. Existing per-user custom and unlimited quota overrides continue to apply.
+- Added Mother-in-Law, Father-in-Law, Uncle and Aunt, and exposed the existing Grandfather and Grandmother options in both member forms. Self, Spouse, Mother, Father, Son, Daughter, Brother, Sister, Other and all other existing relation codes are preserved. New stored codes are `mother_in_law`, `father_in_law`, `uncle` and `aunt`.
+
+| File | Modified constants, schemas or UI |
+| --- | --- |
+| `src/constants/config.ts` | `DEFAULT_MEMBER_CAP` (20), `RELATION_LABELS` |
+| `src/lib/utils/validators.ts` | `memberSchema` relation enum |
+| `src/lib/db/schema.ts` | `Relation` TypeScript union |
+| `src/app/(app)/family/add/page.tsx` | `RELATIONSHIPS`, family quota message |
+| `src/components/family/member-form.tsx` | `RELATIONSHIPS` in the shared add/edit form |
+| `src/app/(app)/family/page.tsx` | Updated quota header comment |
+| `src/lib/ai/quota.ts` | Updated `getMemberQuotaStatus` documentation |
+
+- Status: `npm run typecheck` passed. Changes are backward-compatible with existing members and lab reports. Prisma already stores `Member.relation` as a string, so no database schema change, `npx prisma generate` or `npx prisma db push` is needed for this update. No Neon data was modified. Live member creation and quota testing remain pending.
+- Next steps: test new relationship selections and the 20-member quota, push to GitHub for Vercel auto-deploy, then build Step 4C: Trend Charts & AI Correlation.

@@ -41,13 +41,10 @@ export const MONTHLY_AI_QUOTA = 15;
 export const AI_FEATURES = ["extract", "lab-insights", "medicine-info", "ai-doctor"] as const;
 export type AIFeature = (typeof AI_FEATURES)[number];
 
-// Family-plan member cap. The Free / Family tier supports 6 active
-// members — covers self + spouse + 2 kids + 2 parents which is the
-// modal Indian household. Per-user override lives on user_overrides
-// table (admin sets `member_cap = N` to grant more, `member_cap = -1`
-// for unlimited). This is enforced server-side at member creation;
-// client uses /api/quota for the upgrade-gate UI.
-export const DEFAULT_MEMBER_CAP = 6;
+// Default number of active family members per account, including extended family.
+// Per-user admin overrides can set a custom cap or -1 for unlimited members.
+// Both the member-quota API and server-side creation checks use this limit.
+export const DEFAULT_MEMBER_CAP = 20;
 
 // Record types
 export const RECORD_TYPE_LABELS: Record<string, string> = {
@@ -59,7 +56,7 @@ export const RECORD_TYPE_LABELS: Record<string, string> = {
   other: "Other",
 };
 
-// Relations
+// Display labels for saved family relationship codes.
 export const RELATION_LABELS: Record<string, string> = {
   self: "Self",
   spouse: "Spouse",
@@ -72,6 +69,10 @@ export const RELATION_LABELS: Record<string, string> = {
   brother: "Brother",
   sister: "Sister",
   other: "Other",
+  mother_in_law: "Mother-in-Law",
+  father_in_law: "Father-in-Law",
+  uncle: "Uncle",
+  aunt: "Aunt",
 };
 
 // Blood groups

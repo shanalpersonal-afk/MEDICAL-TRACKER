@@ -27,7 +27,11 @@ export type Relation =
   | "grandmother"
   | "brother"
   | "sister"
-  | "other";
+  | "other"
+  | "mother_in_law"
+  | "father_in_law"
+  | "uncle"
+  | "aunt";
 
 export type BloodGroup =
   | "A+"

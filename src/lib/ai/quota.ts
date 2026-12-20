@@ -180,7 +180,7 @@ export type MemberQuotaStatus = {
  *
  * Cap resolution: admin override on user_overrides.member_cap takes
  * precedence (-1 = unlimited, positive = custom). Falls back to
- * DEFAULT_MEMBER_CAP for everyone else (currently 6).
+ * DEFAULT_MEMBER_CAP for everyone else.
  *
  * Used by the /family/add gate — when exceeded, the UI shows an
  * "upgrade to get more members" prompt instead of redirecting users

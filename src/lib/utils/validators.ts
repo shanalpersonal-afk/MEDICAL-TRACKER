@@ -58,6 +58,7 @@ export const txnIdSchema = z.string().min(1, "Transaction ID required").max(256)
 // Family member — minimal: only name + relation required
 export const memberSchema = z.object({
   name: z.string().min(1, "Name is required").max(100),
+  // Allowed family relationships. Keep existing codes when adding new options.
   relation: z.enum([
     "self",
     "spouse",
@@ -70,6 +71,10 @@ export const memberSchema = z.object({
     "brother",
     "sister",
     "other",
+    "mother_in_law",
+    "father_in_law",
+    "uncle",
+    "aunt",
   ]),
   date_of_birth: dateStringSchema.optional().or(z.literal("")),
   blood_group: z

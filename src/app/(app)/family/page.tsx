@@ -36,7 +36,7 @@ export default function FamilyPage() {
   const { members, isLoading } = useMembers();
   const { t } = useLocale();
 
-  // Member-cap status — drives the "5 of 6" header. Optional; the page
+  // Member-cap status — drives the "5 of 20" header. Optional; the page
   // works without it (just shows raw count). Refetches when membership
   // count changes so the badge stays accurate after add/delete.
   const [quotaLimit, setQuotaLimit] = useState<number | "unlimited" | null>(null);

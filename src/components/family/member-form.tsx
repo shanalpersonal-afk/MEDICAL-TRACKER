@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 type Relation = MemberFormData["relation"];
 
-// A1 design uses compact, familial labels. Maps to full schema relations.
+// Family relationship choices use the saved relation codes and friendly labels.
 const RELATIONSHIPS: Array<{ id: Relation; label: string }> = [
   { id: "self", label: "Self" },
   { id: "spouse", label: "Spouse" },
@@ -19,6 +19,12 @@ const RELATIONSHIPS: Array<{ id: Relation; label: string }> = [
   { id: "daughter", label: "Daughter" },
   { id: "brother", label: "Brother" },
   { id: "sister", label: "Sister" },
+  { id: "mother_in_law", label: "Mother-in-Law" },
+  { id: "father_in_law", label: "Father-in-Law" },
+  { id: "grandfather", label: "Grandfather" },
+  { id: "grandmother", label: "Grandmother" },
+  { id: "uncle", label: "Uncle" },
+  { id: "aunt", label: "Aunt" },
   { id: "other", label: "Other" },
 ];
 
