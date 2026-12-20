@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { clearAuthCookie } from "@/lib/auth/jwt";
 
+// Auth.js handles sign-out and CSRF validation at /api/auth/signout.
 export async function POST() {
-  await clearAuthCookie();
-  return NextResponse.json({ success: true });
+  return NextResponse.json(
+    { error: "Use Auth.js sign-out." },
+    { status: 410 }
+  );
 }

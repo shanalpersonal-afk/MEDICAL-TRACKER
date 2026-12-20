@@ -10,8 +10,7 @@ import { PinLockScreen } from "@/components/layout/pin-lock-screen";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { AppTour } from "@/components/tour/app-tour";
 import { APP_TOUR_STEPS, useAppTour } from "@/hooks/use-app-tour";
-import { createClient } from "@/lib/supabase/client";
-import { useAuthStore } from "@/stores/auth-store";
+import { SessionProvider } from "next-auth/react";
 import { toast } from "sonner";
 
 class ErrorBoundary extends Component<
@@ -55,137 +54,90 @@ class ErrorBoundary extends Component<
 }
 
 export default function AppLayout({ children }: { children: ReactNode }) {
-  useAuth();
-  useNotificationChecker();
-  useSync(); // Auto-sync — was previously not wired up, causing all data to be local-only
-  const [checked, setChecked] = useState(false);
+  return (
+    <SessionProvider refetchWhenOffline={false}>
+      <ProtectedAppLayout>{children}</ProtectedAppLayout>
+    </SessionProvider>
+  );
+}
+
+function ProtectedAppLayout({ children }: { children: ReactNode }) {
+  const { session, status, user } = useAuth();
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    // Request persistent storage so browser won't auto-purge IndexedDB
-    if (navigator.storage?.persist) {
-      navigator.storage.persist().catch(() => {});
-    }
-
-    // One-time migration: copy data from old `medilog` Dexie DB to `medifamily`
-    // Runs once per device, guarded by a localStorage flag
-    import("@/lib/db/migrate-from-medilog").then(({ migrateFromMediLog }) => {
-      migrateFromMediLog()
-        .catch((err) => {
-          console.error("Migration failed:", err);
-        })
-        .then(() =>
-          // After migration, fix any members where a phone number ended up
-          // in emergency_contact_name (from an earlier form schema).
-          import("@/lib/db/fix-emergency-contact").then(({ fixEmergencyContactFields }) =>
-            fixEmergencyContactFields()
-          )
-        );
-    });
-
-    // One-time session check — if no session, kick to login
-    // Falls back to cached Zustand session when offline
-    const supabase = createClient();
-
-    // Fast path: offline + cached auth → skip the Supabase session check
-    // entirely. getSession() silently tries to refresh an expired token over
-    // the network with no timeout, which hangs the loading spinner forever
-    // when there's no internet. Trust the persisted Zustand store instead.
-    if (!navigator.onLine && useAuthStore.getState().user) {
-      setChecked(true);
-      return;
-    }
-
-    // Online path with a 5s safety timeout — even online, Supabase has been
-    // observed hanging during refresh on flaky networks. On timeout, fall
-    // back to cached auth if present, else kick to login.
-    let settled = false;
-    const timeout = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      if (useAuthStore.getState().user) {
-        setChecked(true);
-      } else {
-        window.location.replace("/login");
-      }
-    }, 5000);
-
-    supabase.auth.getSession().then(({ data }: { data: { session: { user: { id: string; email?: string; email_confirmed_at?: string | null; user_metadata?: Record<string, string> } } | null } }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      if (!data.session) {
-        // No active session — but check if we're offline with cached auth
-        if (!navigator.onLine && useAuthStore.getState().user) {
-          setChecked(true);
-          return;
-        }
-        window.location.replace("/login");
-      } else {
-        const sessionUser = data.session.user;
-
-        // Enforce email verification — unverified users cannot access the app
-        if (!sessionUser.email_confirmed_at) {
-          supabase.auth.signOut();
-          toast.error("Please verify your email before accessing the app.");
-          window.location.replace("/login");
-          return;
-        }
-
-        // Sync store with real session — fix stale/missing user data
-        const store = useAuthStore.getState();
-        if (!store.user || store.user.id !== sessionUser.id) {
-          store.setUser({
-            id: sessionUser.id,
-            email: sessionUser.email || "",
-            name: (sessionUser.user_metadata as Record<string, string>)?.name || "",
-          });
-        }
-        setChecked(true);
-
-        // Clean up any duplicate self members from the historical bug
-        // (legacy: different-device logins could create extra self rows).
-        // Runs on every app load; idempotent.
-        import("@/lib/db/dedupe-self").then(({ dedupeSelfMembers }) =>
-          dedupeSelfMembers(sessionUser.id).catch((err) =>
-            console.warn("dedupeSelfMembers failed:", err)
-          )
-        );
-
-        // Show review nudge once per session
-        if (!sessionStorage.getItem("review-nudge-shown")) {
-          sessionStorage.setItem("review-nudge-shown", "1");
-          setTimeout(() => {
-            toast("🚧 This app is under development!", {
-              description: "Your review will help make the experience much better. Please share your feedback in the Review box under More → Feedback.",
-              duration: 8000,
-              action: {
-                label: "Review Now",
-                onClick: () => { window.location.href = "/more/feedback"; },
-              },
-            });
-          }, 2000);
-        }
-      }
-    }).catch(() => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      // Network error — if we have cached user, let them use the app offline
-      if (useAuthStore.getState().user) {
-        setChecked(true);
-        return;
-      }
-      window.location.replace("/login");
-    });
+    const updateOnlineStatus = () => setOffline(!navigator.onLine);
+    updateOnlineStatus();
+    window.addEventListener("online", updateOnlineStatus);
+    window.addEventListener("offline", updateOnlineStatus);
+    return () => {
+      window.removeEventListener("online", updateOnlineStatus);
+      window.removeEventListener("offline", updateOnlineStatus);
+    };
   }, []);
 
-  if (!checked) {
+  // Trust cached identity only while offline. Online, wait for Auth.js and
+  // the local store to agree before mounting any user-specific features.
+  const sessionUserId = session?.user?.email ? session.user.id : undefined;
+  const authenticated = status === "authenticated" && !!sessionUserId;
+  const canUseOfflineCache = offline && !!user?.id && !authenticated;
+  const ready = canUseOfflineCache || (authenticated && user?.id === sessionUserId);
+
+  useEffect(() => {
+    if (!offline && status !== "loading" && !authenticated && navigator.onLine) {
+      window.location.replace("/login");
+    }
+  }, [offline, status, authenticated]);
+
+  if (!ready || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <LoadingSpinner size="lg" />
       </div>
     );
   }
+
+  return <AuthenticatedApp key={user.id} userId={user.id}>{children}</AuthenticatedApp>;
+}
+
+function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: string }) {
+  useNotificationChecker();
+  useSync();
+
+  useEffect(() => {
+    // Preserve the existing browser storage and local data migrations.
+    navigator.storage?.persist?.().catch(() => {});
+    import("@/lib/db/migrate-from-medilog").then(({ migrateFromMediLog }) => {
+      migrateFromMediLog()
+        .catch((err) => console.error("Migration failed:", err))
+        .then(() =>
+          import("@/lib/db/fix-emergency-contact").then(({ fixEmergencyContactFields }) =>
+            fixEmergencyContactFields()
+          )
+        );
+    });
+
+    import("@/lib/db/dedupe-self").then(({ dedupeSelfMembers }) =>
+      dedupeSelfMembers(userId).catch((err) =>
+        console.warn("dedupeSelfMembers failed:", err)
+      )
+    );
+
+    if (!sessionStorage.getItem("review-nudge-shown")) {
+      sessionStorage.setItem("review-nudge-shown", "1");
+      const timer = setTimeout(() => {
+        toast("🚧 This app is under development!", {
+          description: "Your review will help make the experience much better. Please share your feedback in the Review box under More → Feedback.",
+          duration: 8000,
+          action: {
+            label: "Review Now",
+            onClick: () => { window.location.href = "/more/feedback"; },
+          },
+        });
+      }, 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [userId]);
 
   return (
     <div className="min-h-screen bg-background">

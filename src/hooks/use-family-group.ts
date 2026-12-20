@@ -2,7 +2,6 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { useAuthStore } from "@/stores/auth-store";
-import { createClient } from "@/lib/supabase/client";
 import { syncAll } from "@/lib/db/sync";
 
 // Tables whose sync watermark must be reset when family membership changes —
@@ -26,16 +25,6 @@ function resetSyncWatermarks(userId: string): void {
     localStorage.removeItem(`medifamily_sync_${table}`); // legacy key
   }
   localStorage.removeItem("medifamily_last_pull_at");
-}
-
-async function getAuthHeaders(): Promise<Record<string, string>> {
-  const supabase = createClient();
-  const { data: { session } } = await supabase.auth.getSession();
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (session?.access_token) {
-    headers.Authorization = `Bearer ${session.access_token}`;
-  }
-  return headers;
 }
 
 export interface FamilyGroupMember {
@@ -64,8 +53,7 @@ export function useFamilyGroup() {
   const fetchFamilies = useCallback(async () => {
     if (!user) return;
     try {
-      const headers = await getAuthHeaders();
-      const res = await fetch("/api/family", { headers });
+      const res = await fetch("/api/family");
       if (res.ok) {
         const data = await res.json();
         setFamilies(data.families || []);
@@ -83,10 +71,9 @@ export function useFamilyGroup() {
 
   const createFamily = async (name: string): Promise<FamilyGroup | null> => {
     if (!user) return null;
-    const headers = await getAuthHeaders();
     const res = await fetch("/api/family", {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "create", name }),
     });
 
@@ -102,10 +89,9 @@ export function useFamilyGroup() {
 
   const joinFamily = async (inviteCode: string): Promise<FamilyGroup | null> => {
     if (!user) return null;
-    const headers = await getAuthHeaders();
     const res = await fetch("/api/family", {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "join", invite_code: inviteCode }),
     });
 
@@ -127,10 +113,9 @@ export function useFamilyGroup() {
 
   const leaveFamily = async (familyId: string): Promise<void> => {
     if (!user) return;
-    const headers = await getAuthHeaders();
     const res = await fetch("/api/family", {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "leave", family_id: familyId }),
     });
 

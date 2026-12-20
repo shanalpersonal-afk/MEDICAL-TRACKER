@@ -7,7 +7,6 @@ import type { Member, Relation, BloodGroup, Gender } from "@/lib/db/schema";
 import { useAuthStore } from "@/stores/auth-store";
 import { useFamilyGroup } from "@/hooks/use-family-group";
 import type { MemberFormData } from "@/lib/utils/validators";
-import { createClient } from "@/lib/supabase/client";
 import { triggerSync } from "@/lib/db/sync";
 
 export function useMembers() {
@@ -71,13 +70,7 @@ export function useMembers() {
 
       // Layer 2 — ask the server if a self exists in the cloud
       try {
-        const supabase = createClient();
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData.session?.access_token;
-        const headers: Record<string, string> = {};
-        if (token) headers.Authorization = `Bearer ${token}`;
-
-        const res = await fetch("/api/check-onboarding", { headers });
+        const res = await fetch("/api/check-onboarding");
         if (res.ok) {
           const { onboarded } = await res.json();
           if (onboarded) {
@@ -150,15 +143,8 @@ export function useMembers() {
   const deleteMember = async (id: string): Promise<void> => {
     // Hard-delete from cloud first (cascades to all related records)
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = {};
-      if (session?.access_token) {
-        headers.Authorization = `Bearer ${session.access_token}`;
-      }
       const res = await fetch(`/api/members/${id}`, {
         method: "DELETE",
-        headers,
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));

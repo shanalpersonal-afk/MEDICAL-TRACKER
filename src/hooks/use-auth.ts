@@ -1,46 +1,32 @@
 "use client";
 
 import { useEffect } from "react";
+import { signOut as authSignOut, useSession } from "next-auth/react";
 import { useAuthStore } from "@/stores/auth-store";
-import { createClient } from "@/lib/supabase/client";
 
 export function useAuth() {
+  const { data: session, status } = useSession();
   const { user, isAuthenticated, setUser, logout } = useAuthStore();
 
+  // Keep existing feature hooks supplied with the database user ID.
   useEffect(() => {
-    const supabase = createClient();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: string, session: { user: { id: string; email?: string; user_metadata?: Record<string, string>; phone?: string } } | null) => {
-      if (session?.user) {
-        setUser({
-          id: session.user.id,
-          email: session.user.email || "",
-          name:
-            (session.user.user_metadata as Record<string, string>)?.name || "",
-          phone: session.user.phone || "",
-        });
-      } else {
-        setUser(null);
-      }
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [setUser]);
-
-  const signOut = async () => {
-    try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    } catch (err) {
-      console.error("Sign out error:", err);
-    } finally {
+    if (status === "authenticated" && session.user.id && session.user.email) {
+      setUser({
+        id: session.user.id,
+        email: session.user.email,
+        name: session.user.name || "",
+        phone: session.user.phone,
+      });
+    } else if (status === "unauthenticated" && navigator.onLine) {
       logout();
     }
+  }, [session, status, setUser, logout]);
+
+  // Clear the server session and the locally cached identity together.
+  const signOut = async () => {
+    await authSignOut({ redirect: false });
+    logout();
   };
 
-  return { user, isAuthenticated, signOut };
+  return { user, isAuthenticated, signOut, session, status };
 }

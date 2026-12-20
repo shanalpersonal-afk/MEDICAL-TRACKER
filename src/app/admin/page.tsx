@@ -33,7 +33,8 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { createClient } from "@/lib/supabase/client";
+import { getSession, signIn, signOut } from "next-auth/react";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "sonner";
 import { Toaster } from "sonner";
 import { PWAInstallButton } from "@/components/pwa/install-button";
@@ -78,8 +79,6 @@ interface FeedbackItem {
 export default function AdminPage() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [token, setToken] = useState("");
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const [stats, setStats] = useState<Stats | null>(null);
@@ -102,52 +101,59 @@ export default function AdminPage() {
   const [editPlan, setEditPlan] = useState("");
   const [editNote, setEditNote] = useState("");
 
+  // Restore Google session and verify admin access with the server.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function checkAdminSession() {
+      setLoading(true);
+      try {
+        const session = await getSession();
+        if (!session?.user?.email) return;
+
+        const res = await fetch("/api/admin?section=overview");
+        if (cancelled) return;
+        if (res.status === 401 || res.status === 403) {
+          toast.error("This Google account is not authorized as admin.");
+          return;
+        }
+        if (!res.ok) {
+          toast.error("Could not load admin access.");
+          return;
+        }
+
+        const data = await res.json();
+        if (cancelled) return;
+        setEmail(session.user.email);
+        setStats(data.stats);
+        setRecentFeedback(data.recentFeedback || []);
+        setIsLoggedIn(true);
+      } catch {
+        if (!cancelled) toast.error("Could not check the admin session.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    checkAdminSession();
+    return () => { cancelled = true; };
+  }, []);
+
   const handleLogin = async () => {
     setLoading(true);
     try {
-      const supabase = createClient();
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (error) {
-        toast.error(error.message);
-        return;
-      }
-
-      const accessToken = data.session?.access_token;
-      if (!accessToken) {
-        toast.error("Failed to get session");
-        return;
-      }
-
-      // Test admin access
-      const res = await fetch("/api/admin?section=overview", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-
-      if (res.status === 401) {
-        toast.error("This email is not authorized as admin. Add it to ADMIN_EMAILS in Vercel.");
-        return;
-      }
-
-      if (!res.ok) {
-        toast.error("Server error");
-        return;
-      }
-
-      const data2 = await res.json();
-      setToken(accessToken);
-      setStats(data2.stats);
-      setRecentFeedback(data2.recentFeedback || []);
-      setIsLoggedIn(true);
-      toast.success("Welcome, Admin!");
+      await signIn("google", { redirectTo: "/admin" });
     } catch {
-      toast.error("Login failed");
-    } finally {
+      toast.error("Could not open Google sign-in.");
       setLoading(false);
     }
+  };
+
+  const handleLogout = async () => {
+    await signOut({ redirect: false });
+    useAuthStore.getState().logout();
+    setIsLoggedIn(false);
+    window.location.replace("/admin");
   };
 
   const fetchSection = async (section: Tab) => {
@@ -161,7 +167,6 @@ export default function AdminPage() {
         params.set("status", feedbackFilter);
       }
       const res = await fetch(`/api/admin?${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -179,7 +184,6 @@ export default function AdminPage() {
       const params = new URLSearchParams();
       if (search) params.set("search", search);
       const res = await fetch(`/api/admin/overrides?${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -203,7 +207,7 @@ export default function AdminPage() {
     body.member_cap = editMemberCap === "" ? null : Number(editMemberCap);
     const res = await fetch("/api/admin/overrides", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (res.ok) {
@@ -219,7 +223,7 @@ export default function AdminPage() {
     if (!confirm("Remove this override? User reverts to default limits.")) return;
     const res = await fetch("/api/admin/overrides", {
       method: "DELETE",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user_id }),
     });
     if (res.ok) {
@@ -232,7 +236,7 @@ export default function AdminPage() {
     if (!confirm("Delete this user's AI usage records for the current month?")) return;
     const res = await fetch("/api/admin/overrides", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user_id, action: "reset_monthly_usage" }),
     });
     if (res.ok) {
@@ -269,7 +273,6 @@ export default function AdminPage() {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ action: "update_feedback", id, status }),
     });
@@ -288,27 +291,8 @@ export default function AdminPage() {
             <p className="text-sm text-muted-foreground">Login with your admin email</p>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div>
-              <Label>Email</Label>
-              <Input
-                type="email"
-                placeholder="admin@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label>Password</Label>
-              <Input
-                type="password"
-                placeholder="Your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-              />
-            </div>
             <Button className="w-full" onClick={handleLogin} disabled={loading}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Login as Admin"}
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Sign in with Google"}
             </Button>
             <PWAInstallButton label="Install MediFamily Admin" />
           </CardContent>
@@ -344,7 +328,7 @@ export default function AdminPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground">{email}</span>
-            <Button size="sm" variant="ghost" onClick={() => setIsLoggedIn(false)}>
+            <Button size="sm" variant="ghost" onClick={handleLogout}>
               <LogOut className="h-4 w-4" />
             </Button>
           </div>

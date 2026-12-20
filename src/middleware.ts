@@ -3,6 +3,10 @@ import { rateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limit";
 
 /** Map API path prefixes to rate limit configs */
 function getRateLimitConfig(pathname: string) {
+  // Session lookups are routine API calls, unlike Google sign-in attempts.
+  if (pathname === "/api/auth/session" || pathname === "/api/auth/me") {
+    return RATE_LIMITS.general;
+  }
   if (pathname.startsWith("/api/auth/signup")) return RATE_LIMITS.signup;
   if (pathname.startsWith("/api/auth/")) return RATE_LIMITS.auth;
   if (pathname.startsWith("/api/abha")) return RATE_LIMITS.otp;

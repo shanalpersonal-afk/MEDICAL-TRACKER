@@ -1,29 +1,33 @@
 import { createClient } from "@supabase/supabase-js";
 
-// Server-side Supabase client with service_role key.
-// Bypasses RLS — use ONLY in API routes, NEVER expose to client.
+// Remaining Supabase database integrations are independent of Google login.
+// Initialize only when a data API actually uses the client.
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+export const isSupabaseAdminConfigured = !!url && !!serviceKey;
 
-if (!url) {
-  throw new Error(
-    "NEXT_PUBLIC_SUPABASE_URL is not set. Add it to .env.local and Vercel env."
-  );
+function createConfiguredSupabaseClient() {
+  if (!url || !serviceKey) {
+    throw new Error("Supabase data access requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
+  }
+
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 }
 
-if (!serviceKey) {
-  // Don't throw at module-load — Next.js will fail the entire build/runtime.
-  // Instead, log a loud warning so any API call using supabaseAdmin will
-  // fail with a clear error message.
-  console.error(
-    "[supabaseAdmin] SUPABASE_SERVICE_ROLE_KEY is missing — all admin DB calls will fail with 500. " +
-      "Add it to .env.local (local) and Vercel Environment Variables (production)."
-  );
+type SupabaseAdminClient = ReturnType<typeof createConfiguredSupabaseClient>;
+let client: SupabaseAdminClient | undefined;
+
+function getSupabaseAdminClient() {
+  return client ??= createConfiguredSupabaseClient();
 }
 
-export const supabaseAdmin = createClient(
-  url,
-  serviceKey || "missing-service-role-key"
-);
-
-export const isSupabaseAdminConfigured = !!serviceKey;
+// Retain the existing client interface until the data migration.
+export const supabaseAdmin = new Proxy({} as SupabaseAdminClient, {
+  get(_target, property) {
+    const current = getSupabaseAdminClient();
+    const value = Reflect.get(current, property, current);
+    return typeof value === "function" ? value.bind(current) : value;
+  },
+});

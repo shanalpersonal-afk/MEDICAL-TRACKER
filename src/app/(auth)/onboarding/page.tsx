@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuthStore } from "@/stores/auth-store";
@@ -9,7 +9,7 @@ import { MemberForm } from "@/components/family/member-form";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import type { MemberFormData } from "@/lib/utils/validators";
 import { toast } from "sonner";
-import { createClient } from "@/lib/supabase/client";
+import { getSession } from "next-auth/react";
 import { syncAll } from "@/lib/db/sync";
 import { db } from "@/lib/db/dexie";
 import { queueAppTour } from "@/hooks/use-app-tour";
@@ -78,7 +78,6 @@ function StepProfile({
 // ===========================================================================
 export default function OnboardingPage() {
   const { user, setUser, setHasCompletedOnboarding } = useAuthStore();
-  const hasCompletedOnboarding = useAuthStore((s) => s.hasCompletedOnboarding);
   const { addMember, members } = useMembers();
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
@@ -89,41 +88,44 @@ export default function OnboardingPage() {
   // popups felt like an obstacle — most users abandoned at step 3 (scan)
   // because they didn't have a prescription handy at that exact moment.
   const [showBadge, setShowBadge] = useState<string | null>(null);
-  const wizardActiveRef = useRef(false);
 
   // ---- Session check + existing-member detection ----
   useEffect(() => {
     let cancelled = false;
 
     const verifyAndRoute = async () => {
-      // Fast path: local flag says onboarded — but only if the wizard
-      // hasn't started yet. Once the user is in Step 1+ we let them finish.
-      if (hasCompletedOnboarding && user && !wizardActiveRef.current) {
-        window.location.replace("/home");
-        return;
-      }
-
-      // Need a session before we can do anything
-      let sessionUser = user;
-      if (!sessionUser) {
-        const supabase = createClient();
+      // Confirm the live session before using any cached onboarding state.
+      let sessionUser = useAuthStore.getState().user;
+      if (navigator.onLine) {
         try {
-          const { data } = await supabase.auth.getSession();
-          const su = data.session?.user;
-          if (!su) {
+          const session = await getSession();
+          if (cancelled) return;
+          const signedInUser = session?.user;
+          if (!signedInUser?.id || !signedInUser.email) {
+            useAuthStore.getState().logout();
             window.location.replace("/login");
             return;
           }
           sessionUser = {
-            id: su.id,
-            email: su.email || "",
-            name: (su.user_metadata as Record<string, string>)?.name || "",
+            id: signedInUser.id,
+            email: signedInUser.email,
+            name: signedInUser.name || "",
+            phone: signedInUser.phone,
           };
-          if (!cancelled) setUser(sessionUser);
+          setUser(sessionUser);
         } catch {
-          window.location.replace("/login");
+          if (!cancelled) window.location.replace("/login");
           return;
         }
+      }
+      if (cancelled) return;
+      if (!sessionUser) {
+        window.location.replace("/login");
+        return;
+      }
+      if (useAuthStore.getState().hasCompletedOnboarding) {
+        window.location.replace("/home");
+        return;
       }
 
       // Check Dexie locally first (fast, works offline)
@@ -145,16 +147,9 @@ export default function OnboardingPage() {
         // ignore — fall through to server check
       }
 
-      // Check server (for new device / fresh install)
-      // Use auth token header — cookies may not be set on a new device
+      // The server uses the Auth.js cookie to check existing profiles.
       try {
-        const { createClient } = await import("@/lib/supabase/client");
-        const { data: { session } } = await createClient().auth.getSession();
-        const headers: Record<string, string> = {};
-        if (session?.access_token) {
-          headers["Authorization"] = `Bearer ${session.access_token}`;
-        }
-        const res = await fetch("/api/check-onboarding", { headers });
+        const res = await fetch("/api/check-onboarding");
         if (res.ok) {
           const { onboarded } = await res.json();
           if (onboarded && !cancelled) {
@@ -179,12 +174,11 @@ export default function OnboardingPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, hasCompletedOnboarding, setUser, setHasCompletedOnboarding]);
+  }, [setUser, setHasCompletedOnboarding]);
 
   // ---- Single step: create self profile, then go home ----
   const handleProfileSubmit = async (data: MemberFormData) => {
     setLoading(true);
-    wizardActiveRef.current = true;
     try {
       // Guard against duplicates from Google OAuth re-triggering onboarding.
       const existingSelf = members?.find((m) => m.relation === "self");
