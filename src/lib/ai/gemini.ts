@@ -7,20 +7,19 @@
 
 import { prisma } from "@/lib/db/prisma";
 
-// Vision: accuracy-first order (prescriptions need sharp reading)
-// Models must match Google AI Studio names exactly
+// Try models in order, using the next model if the preferred one fails.
+// For images, prioritize Flash models for accurate report extraction.
 const VISION_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
 ];
 
-// Text: speed-first for chat. flash-lite is 2-3x faster than flash with
-// negligible quality loss for short conversational turns.
+// For text, try the lightweight Flash-Lite model first for faster replies.
 const TEXT_MODELS = [
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
 ];
 
 let currentKeyIndex = 0;
