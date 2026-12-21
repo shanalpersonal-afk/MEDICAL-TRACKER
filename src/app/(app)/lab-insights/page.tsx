@@ -182,7 +182,8 @@ function reviewMarkerKey(marker: LabMarker) {
 
 const LAB_REQUEST_TIMEOUT_MS = 35_000;
 const REPORT_EXTRACTION_TIMEOUT_MS = 65_000;
-const REPORT_REQUEST_DELAY_MS = 2_000;
+const REPORT_REQUEST_DELAY_MS = 3_500;
+const REPORT_RETRY_DELAY_MS = 2_000;
 const REPORT_RATE_LIMIT_RETRY_DELAY_MS = 8_000;
 const TEXT_PAGES_PER_BATCH = 4;
 
@@ -225,7 +226,7 @@ async function extractReportPagesWithRetry(pages: PreparedReportPage[], memberId
   for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REPORT_EXTRACTION_TIMEOUT_MS);
-    let retryDelay = REPORT_REQUEST_DELAY_MS;
+    let retryDelay = REPORT_RETRY_DELAY_MS;
     try {
       const response = await fetch("/api/lab-insights", {
         method: "POST",
@@ -469,6 +470,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     ?? (memberSelection === null ? preferredMemberId || (members.length === 1 ? members[0].id : "") : "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [duplicateMode, setDuplicateMode] = useState<DuplicateMode>("update");
   const [saveSummary, setSaveSummary] = useState<ReportSaveSummary | null>(null);
   const [duplicatePreview, setDuplicatePreview] = useState<{
@@ -608,6 +610,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setPendingAttachment(null);
     setImageBlob(file);
     setSaved(false);
+    setSaveError(null);
     setDuplicateMode("update");
     setDuplicatePreview(null);
     setSaveSummary(null);
@@ -840,6 +843,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setPendingAttachment(null);
     setSelectedMemberId(null);
     setSaved(false);
+    setSaveError(null);
     setDuplicateMode("update");
     setDuplicatePreview(null);
     setSaveSummary(null);
@@ -852,6 +856,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     const selectedMember = members.find((member) => member.id === selectedMemberId);
     if (!selectedMember || !imageBlob || !insights || !review || saving || isAnalyzing || requestedViewer || (!attachmentOnly && checkingDuplicates)) return;
 
+    setSaveError(null);
     const parsedLab = !attachmentOnly && review.markers.length ? reviewedLabReportSchema.safeParse({
       ...review,
       patientName: insights.patient_name || "",
@@ -860,7 +865,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       urgentAttention: hasMarkerEdits ? [] : insights.urgent_attention || [],
     }) : null;
     if (parsedLab && !parsedLab.success) {
-      toast.error("Enter a valid lab report date and a name and result for every marker.");
+      setSaveError("Enter a valid lab report date and a name and result for every marker.");
       return;
     }
     const report = parsedLab?.data;
@@ -871,7 +876,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         keyFindings: section.findingsText.split("\n").map((line) => line.trim()).filter(Boolean),
       });
       if (!parsed.success) {
-        toast.error("Check each diagnostic report date and findings before saving.");
+        setSaveError("Check each diagnostic report date and findings before saving.");
         return;
       }
       confirmedDiagnostics.push({ healthRecordId: section.id, report: parsed.data });
@@ -893,8 +898,11 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, diagnosticSections: confirmedDiagnostics, attachment, extractionMeta: extractionMeta ?? undefined, mode: duplicateMode }),
       });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null);
+        throw new Error(typeof failure?.error === "string" ? failure.error : "Failed to save report. Try again.");
+      }
       const savedReport = await response.json();
-      if (!response.ok) throw new Error(savedReport.error || "Couldn't save the report. Please retry.");
 
       // Refresh the owner's local lab cache only after the combined save succeeds.
       let savedVitals: string[] = [];
@@ -932,7 +940,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       });
     } catch (error) {
       console.error("Save failed:", error);
-      toast.error(error instanceof Error ? error.message : "Failed to save report. Try again.");
+      // Some upload or API errors have no message. Keep a readable fallback in the Save card until retry or reset.
+      setSaveError((error instanceof Error ? error.message.trim() : "") || "Failed to save report. Try again.");
     } finally {
       setSaving(false);
     }
@@ -1287,6 +1296,12 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
                   {pendingRecord && !saving && (
                     <p className="text-xs text-muted-foreground">Retry to finish saving all reviewed report sections.</p>
+                  )}
+
+                  {saveError && (
+                    <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive break-words">
+                      {saveError}
+                    </p>
                   )}
 
                   <Button

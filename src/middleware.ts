@@ -34,7 +34,9 @@ const SECURITY_HEADERS: Record<string, string> = {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' blob: data: https:",
     "font-src 'self' data:",
-    "connect-src 'self' blob: https://*.supabase.co https://generativelanguage.googleapis.com",
+    // Allow browser uploads to UploadThing and access to stored originals.
+    "connect-src 'self' blob: https://*.supabase.co https://generativelanguage.googleapis.com https://*.uploadthing.com https://*.ingest.uploadthing.com https://utfs.io https://*.ufs.sh",
+    "frame-src 'self' https://utfs.io https://*.ufs.sh https://*.uploadthing.com",
     "worker-src 'self' blob:",
     "media-src 'self' blob: data:",
     "frame-ancestors 'none'",

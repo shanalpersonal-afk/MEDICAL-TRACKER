@@ -497,3 +497,18 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0, typecheck passing. `npm run typecheck` passed on the first attempt. Mocked checks passed for text row ordering, the 80-character threshold, image rendering and encoding, four-page batching, the 8-second 429 retry, 2-second pacing, exact failed page numbers, text and image API inputs, and legacy image batches. Ready to push and re-test the multi-page PDF on Vercel. Live browser, Gemini and Vercel verification is pending.
 - Next steps: Push to GitHub/Vercel, test the previously failing multi-page PDF again, including mixed text and scanned pages, single JPG/PNG upload, partial-save and targeted retry behavior, then add **Retry Missing Pages** from Timeline if still needed.
+
+## UploadThing CSP, Save errors and batch pacing (version 0.1.0)
+
+- Added `https://*.uploadthing.com`, `https://*.ingest.uploadthing.com`, `https://utfs.io` and `https://*.ufs.sh` to the CSP `connect-src` allowlist. The file-viewing domains are allowed by the existing HTTPS image policy and the new explicit `frame-src` policy.
+- Fixed the empty Save error banner. Validation, UploadThing and Save API failures display a readable message in the Save card until the next save attempt or report reset. Empty or missing error messages fall back to "Failed to save report. Try again." Non-JSON API error responses also use this fallback.
+- Increased the sequential PDF extraction batch delay and the pause before the holistic summary from 2 to 3.5 seconds. The existing 8-second rate-limit retry and 2-second transient retry intervals are preserved.
+
+| File | Change |
+| --- | --- |
+| `src/middleware.ts` | UploadThing CSP connection and frame allowances |
+| `src/app/(app)/lab-insights/page.tsx` | Persistent Save error banner, error fallback and 3.5-second request pacing |
+| `PROJECT_CONTEXT.md` | This handoff |
+
+- Status: Version 0.1.0, typecheck passing. `npm run typecheck` passed on the first attempt. Ready to push and test the full UploadThing and Neon save flow on Vercel. Live upload, save, extraction pacing and original-file viewing remain to be verified.
+- Next steps: Push to GitHub/Vercel, test uploading and saving `report2.pdf`, check for 429 retries, and verify **View Original File** opens the saved PDF.
