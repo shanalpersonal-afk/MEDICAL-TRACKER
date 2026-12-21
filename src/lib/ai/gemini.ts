@@ -63,6 +63,10 @@ interface GeminiOptions {
   /** Force JSON output from Gemini (responseMimeType: application/json) */
   jsonMode?: boolean;
   requireCompleteResponse?: boolean;
+  /** Limit model/key fallback for time-sensitive requests. */
+  maxAttempts?: number;
+  /** Let the caller handle the single rate-limit retry. */
+  returnOnRateLimit?: boolean;
 }
 
 // Log API usage to database (fire-and-forget)
@@ -119,19 +123,26 @@ export async function callGemini(
   const startTime = Date.now();
   const invalidKeys = new Set<number>();
   let retryAfter: string | undefined;
+  let timedOut = false;
+  let attempts = 0;
 
-  for (let k = 0; k < apiKeys.length; k++) {
+  modelAttempts: for (let k = 0; k < apiKeys.length; k++) {
     const keyIndex = (startKeyIndex + k) % apiKeys.length;
     if (invalidKeys.has(keyIndex)) continue;
     const apiKey = apiKeys[keyIndex];
 
     for (const model of models) {
+      if (attempts >= (options.maxAttempts ?? Infinity)) break modelAttempts;
+      attempts++;
+      // Abort stalled upstream requests, including a response body that stops arriving.
+      const requestSignal = AbortSignal.timeout(15_000);
       try {
         const callStart = Date.now();
         const response = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: "POST",
+            signal: requestSignal,
             headers: {
               "Content-Type": "application/json",
               "x-goog-api-key": apiKey,
@@ -181,6 +192,11 @@ export async function callGemini(
         }
 
         const status = response.status;
+        if (status === 408 || status === 504) {
+          timedOut = true;
+          errors.push(`K${keyIndex + 1}/${model}: request timed out (${status})`);
+          break modelAttempts;
+        }
 
         // 403 = key invalid/expired — mark key as bad, skip remaining models
         if (status === 403) {
@@ -195,6 +211,11 @@ export async function callGemini(
         if (status === 429) {
           errors.push(`K${keyIndex + 1}/${model}: 429 rate-limit`);
           const headerDelay = response.headers.get("Retry-After");
+          if (options.returnOnRateLimit) {
+            retryAfter = headerDelay ?? undefined;
+            // The browser owns the short retry, avoiding stacked server retries.
+            break modelAttempts;
+          }
           const rateLimit = await response.json().catch(() => null);
           const retryInfo = Array.isArray(rateLimit?.error?.details)
             ? rateLimit.error.details.find((detail: { retryDelay?: string }) => typeof detail?.retryDelay === "string")
@@ -214,6 +235,11 @@ export async function callGemini(
         errors.push(`K${keyIndex + 1}/${model}: ${status}`);
         continue; // try next model on same key
       } catch (err) {
+        if (requestSignal.aborted) {
+          timedOut = true;
+          errors.push(`K${keyIndex + 1}/${model}: request timed out`);
+          break modelAttempts;
+        }
         errors.push(
           `K${keyIndex + 1}/${model}: ${err instanceof Error ? err.message : String(err)}`
         );
@@ -235,7 +261,7 @@ export async function callGemini(
   });
 
   // Show user a friendlier message; full trail is in server logs
-  const userMessage = errors.some((e) => e.includes("503") || e.includes("overloaded"))
+  const userMessage = timedOut ? "AI request timed out. Please try again." : errors.some((e) => e.includes("503") || e.includes("overloaded"))
     ? "AI service is temporarily overloaded. Please try again in a moment."
     : errors.some((e) => e.includes("429") || e.includes("rate-limit"))
       ? "Daily AI quota reached. Please try again later."
@@ -243,7 +269,7 @@ export async function callGemini(
 
   console.error(`[Gemini] ${errorSummary}`);
   // Preserve the upstream rate-limit status so the page batch can back off.
-  const status = errors.some((e) => e.includes("429 rate-limit")) ? 429 : 502;
+  const status = timedOut ? 504 : errors.some((e) => e.includes("429 rate-limit")) ? 429 : 502;
   throw new GeminiRequestError(userMessage, status, retryAfter);
 }
 

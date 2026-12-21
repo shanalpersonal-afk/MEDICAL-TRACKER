@@ -168,6 +168,8 @@ export async function POST(request: NextRequest) {
     try {
       const response = await callGemini(parts, {
         feature: "lab-insights",
+        maxAttempts: 2,
+        returnOnRateLimit: true,
         jsonMode: true,
         // Leave room for dense laboratory tables and diagnostic sections.
         maxOutputTokens: 12000,
@@ -245,6 +247,8 @@ async function extractReportPageBatch(input: unknown, locale: string, userId: st
   try {
     const response = await callGemini(parts, {
       feature: "lab-insights",
+      maxAttempts: 2,
+      returnOnRateLimit: true,
       userId,
       jsonMode: true,
       maxOutputTokens: 24000,
@@ -271,7 +275,7 @@ async function extractReportPageBatch(input: unknown, locale: string, userId: st
     console.error("Report page batch failed:", error);
     const status = error instanceof GeminiRequestError ? error.status : 502;
     const retryAfter = error instanceof GeminiRequestError ? error.retryAfter : undefined;
-    return NextResponse.json({ error: "Couldn't extract report pages. Please retry." }, {
+    return NextResponse.json({ error: status === 504 ? "Request timed out" : "Couldn't extract report pages. Please retry." }, {
       status, headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
     });
   }
@@ -361,6 +365,8 @@ async function generateHolisticSummary(
       [{ text: userPrompt }],
       {
         feature: "lab-summary",
+        maxAttempts: 2,
+        returnOnRateLimit: true,
         jsonMode: true,
         maxOutputTokens: 1200,
         // Slightly higher temp for natural prose — extraction-anchored
@@ -451,6 +457,8 @@ async function generateTrendSummary(comparison: ComparisonInput, locale: string)
       [{ text: userPrompt }],
       {
         feature: "lab-compare",
+        maxAttempts: 2,
+        returnOnRateLimit: true,
         jsonMode: true,
         maxOutputTokens: 800,
         temperature: 0.3,
