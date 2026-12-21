@@ -8,14 +8,13 @@ import {
   Pill,
   Calendar,
   FileText,
-  AlertTriangle,
   CheckCircle,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 
 interface Notification {
   id: string;
-  type: "reminder" | "appointment" | "record" | "alert";
+  type: "reminder" | "appointment" | "record";
   title: string;
   message: string;
   href: string;
@@ -27,21 +26,18 @@ const iconMap = {
   reminder: Pill,
   appointment: Calendar,
   record: FileText,
-  alert: AlertTriangle,
 };
 
 const bgMap = {
   reminder: "bg-blue-50 dark:bg-blue-950",
   appointment: "bg-purple-50 dark:bg-purple-950",
   record: "bg-green-50 dark:bg-green-950",
-  alert: "bg-red-50 dark:bg-red-950",
 };
 
 const colorMap = {
   reminder: "text-blue-600 dark:text-blue-400",
   appointment: "text-purple-600 dark:text-purple-400",
   record: "text-green-600 dark:text-green-400",
-  alert: "text-red-600 dark:text-red-400",
 };
 
 export function NotificationCenter() {
@@ -141,25 +137,7 @@ export function NotificationCenter() {
       }
     } catch { /* ignore */ }
 
-    // Check if symptom logging is pending today
-    const today = new Date().toISOString().split("T")[0];
-    const sympKey = `medifamily_symptoms_${user.id}`;
-    const sympRaw = localStorage.getItem(sympKey);
-    let symptoms: Array<{ date: string }> = [];
-    try { symptoms = sympRaw ? JSON.parse(sympRaw) : []; } catch { /* ignore */ }
-    const todayEntry = symptoms.find((e: { date: string }) => e.date === today);
-    if (!todayEntry) {
-      notifs.push({
-        id: "log-symptoms",
-        type: "alert",
-        title: "Log Your Symptoms",
-        message: "You haven't logged how you're feeling today",
-        href: "/symptom-tracker",
-        timestamp: Date.now(),
-        read: false,
-      });
-    }
-
+    // Show medicine and appointment notices when the user opens the bell.
     setNotifications(notifs);
   }
 

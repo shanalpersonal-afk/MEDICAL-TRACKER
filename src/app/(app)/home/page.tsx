@@ -9,7 +9,6 @@ import {
   TestTube,
   Stethoscope,
   AlertTriangle,
-  Shield,
   Calendar,
   Clock,
   Lightbulb,
@@ -27,10 +26,8 @@ import { PWAInstallBanner } from "@/components/pwa/install-button";
 import { useLocale } from "@/lib/i18n/use-locale";
 import { useReminders } from "@/hooks/use-reminders";
 import { MemberAvatar } from "@/components/family/member-avatar";
-import { AIQuotaBadge } from "@/components/common/ai-quota-badge";
 
-// Specialized health tools — basic actions (Scan/Add/Symptoms/Reminders) live
-// in the quick actions row, and Settings/Feedback/Export live under /more.
+// Specialized health tools shown when All Features is expanded.
 const shortcutDefs = [
   { href: "/visit-prep", icon: Stethoscope, labelKey: "home.visit_prep" },
   { href: "/medicine-checker", icon: Zap, labelKey: "more.medicine_checker" },
@@ -39,7 +36,6 @@ const shortcutDefs = [
   { href: "/health-risk", icon: AlertTriangle, labelKey: "home.risk_assessment" },
   { href: "/timeline", icon: Clock, labelKey: "home.health_timeline" },
   { href: "/appointments", icon: CalendarDays, labelKey: "more.appointments" },
-  { href: "/abha", icon: Shield, labelKey: "home.abha_health_id" },
 ];
 
 const tipKeys = ["tip.1", "tip.2", "tip.3", "tip.4", "tip.5", "tip.6", "tip.7", "tip.8", "tip.9", "tip.10"];
@@ -129,22 +125,14 @@ export default function HomePage() {
           <GlobalSearch />
         </div>
 
-        {/* 3 Main AI Actions — distinct soft tints per tool for visual rhythm */}
-        <div data-tour="home-ai-row" className="relative grid grid-cols-3 gap-2.5">
+        {/* Keep the main AI tools together and medicine scanning in More. */}
+        <div data-tour="home-ai-row" className="relative grid grid-cols-2 gap-2.5">
           <Link href="/ai-doctor" className="group">
             <div className="flex flex-col items-center gap-2 bg-primary-foreground/12 hover:bg-primary-foreground/20 rounded-2xl p-3.5 transition-all active:scale-[0.97]">
               <div className="h-11 w-11 rounded-2xl bg-primary-foreground/15 flex items-center justify-center group-hover:scale-105 transition-transform">
                 <Stethoscope className="h-5 w-5" />
               </div>
               <span className="text-[11px] font-bold tracking-tight">{t("home.ai_doctor")}</span>
-            </div>
-          </Link>
-          <Link href="/medicine" className="group">
-            <div className="flex flex-col items-center gap-2 bg-primary-foreground/12 hover:bg-primary-foreground/20 rounded-2xl p-3.5 transition-all active:scale-[0.97]">
-              <div className="h-11 w-11 rounded-2xl bg-primary-foreground/15 flex items-center justify-center group-hover:scale-105 transition-transform">
-                <Pill className="h-5 w-5" />
-              </div>
-              <span className="text-[11px] font-bold tracking-tight">{t("home.medicine_info")}</span>
             </div>
           </Link>
           <Link href="/lab-insights" className="group">
@@ -156,9 +144,6 @@ export default function HomePage() {
             </div>
           </Link>
         </div>
-
-        {/* Monthly AI quota badge — hidden for unlimited users */}
-        <AIQuotaBadge />
       </div>
 
       <div className="px-4 space-y-4">
@@ -201,26 +186,19 @@ export default function HomePage() {
           </p>
         </button>
 
-        {/* All Features + ABHA — side by side */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* Expand the remaining health tools on demand. */}
+        <div>
           <button
             type="button"
             data-tour="home-all-features"
             onClick={() => setShowTools((v) => !v)}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-muted/50 hover:bg-muted transition-colors border border-border"
+            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl bg-muted/50 hover:bg-muted transition-colors border border-border"
             aria-expanded={showTools}
           >
             <LayoutGrid className="h-4 w-4 text-primary shrink-0" />
             <span className="text-xs font-semibold flex-1 text-left">{t("home.all_features")}</span>
             <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground transition-transform shrink-0 ${showTools ? "rotate-180" : ""}`} />
           </button>
-          <Link href="/abha" data-tour="home-abha">
-            <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-green-50 border border-green-200 h-full">
-              <Shield className="h-4 w-4 text-green-600 shrink-0" />
-              <span className="text-xs font-bold text-green-800 flex-1">{t("home.link_abha")}</span>
-              <span className="text-[8px] font-bold uppercase text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-full leading-none shrink-0">Soon</span>
-            </div>
-          </Link>
         </div>
         {showTools && (
           <div className="grid grid-cols-4 gap-2 animate-in fade-in slide-in-from-top-2 duration-200">

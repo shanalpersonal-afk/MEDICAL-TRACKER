@@ -8,7 +8,6 @@ import {
   Users,
   FileText,
   Flame,
-  Shield,
   Heart,
   Pill,
   Calendar,
@@ -39,7 +38,6 @@ interface BadgeContext {
   recordsCount: number;
   remindersCount: number;
   streak: number;
-  hasAbha: boolean;
   scansCount: number;
   symptomsCount: number;
   logsCount: number;
@@ -125,15 +123,6 @@ const BADGES: BadgeDef[] = [
     check: (ctx) => ctx.streak >= 30,
   },
   {
-    id: "abha-linked",
-    name: "Digital Health",
-    description: "Link your ABHA Health ID",
-    icon: Shield,
-    color: "text-green-600",
-    bg: "bg-green-100 dark:bg-green-900",
-    check: (ctx) => ctx.hasAbha,
-  },
-  {
     id: "symptom-tracker",
     name: "Health Logger",
     description: "Log symptoms for 7 days",
@@ -187,8 +176,6 @@ export default function BadgesPage() {
   const { reminders } = useReminders();
   const [ctx, setCtx] = useState<BadgeContext | null>(null);
 
-  const selfMember = members.find((m) => m.relation === "self");
-
   useEffect(() => {
     async function load() {
       if (!user) return;
@@ -207,14 +194,13 @@ export default function BadgesPage() {
         recordsCount: records.length,
         remindersCount: reminders.length,
         streak,
-        hasAbha: !!(selfMember?.abha_number),
         scansCount: scans.length,
         symptomsCount: symptoms.length,
         logsCount: logs.length,
       });
     }
     load();
-  }, [user, members, records, reminders, selfMember]);
+  }, [user, members, records, reminders]);
 
   const earned = ctx ? BADGES.filter((b) => b.check(ctx)) : [];
   const locked = ctx ? BADGES.filter((b) => !b.check(ctx)) : BADGES;

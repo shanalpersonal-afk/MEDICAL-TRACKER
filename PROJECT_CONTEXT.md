@@ -4,7 +4,7 @@
 
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Prisma Client generated and typecheck passing. Ready for `npx prisma db push`, GitHub/Vercel deployment and family testing. Next feature after testing is Milestone 3, Prescription-to-Medicines Long-Term vs. Short-Term.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Release 1 Polish & Trust cleanup is complete. Version 0.1.0 passes typecheck and is ready to push to GitHub/Vercel for family testing. After verifying the mobile experience, proceed with Release 2, Home Vitals BP & Blood Sugar.
 
 ## Technology
 
@@ -295,3 +295,25 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Ready for `npx prisma db push` and family testing. No schema push or Neon data changes were performed. Live Google sign-in, claim transactions, browser interactions and broader local sync behavior remain to be verified. The scan and implementation stayed within the requested member, auth, family and onboarding paths.
 - Next steps: Run `npx prisma db push` to apply the additive fields to Neon, push to GitHub for Vercel deployment, and test with sister, wife and dad. Verify first-time onboarding, one and multiple claim invitations, a claim toggle added to an existing share, preserved records and biomarker trends, repeat-claim rejection, claimant Owner access and the creator's Co-Manager visibility. Confirm mobile behavior and ownership transfer across devices.
+
+## Release 1 Polish & Trust cleanup (version 0.1.0)
+
+- Removed the automatic under-development feedback toast from the shared desktop/mobile app layout. Voluntary feedback is still accessible from More.
+- Stopped the layout's automatic notification checker and removed the daily symptom-logging notification from the home bell. The bell continues to show medicine and appointment notices on demand, and the Next Medicine card remains available.
+- Removed both Home ABHA links, the Soon badge, the ABHA achievement badge and the related app-tour stop. The family/member add and edit UI already had no ABHA input fields.
+- Removed the monthly AI usage badge and raised the default server-side `ApiUsage` cap to `MONTHLY_AI_LIMIT = 300` in the quota helper to accommodate multi-page lab PDFs and family use. Existing explicit quota overrides and monthly reset behavior still apply.
+- Moved Medicine Info off Home. More now offers **Scan Medicine Strip**, linking to the existing `/medicine` route. Home displays AI Doctor and Lab Insights in a two-column grid.
+- Existing Prisma models and records are preserved, as are Google OAuth, MemberAccess sharing and claiming, and member lab insights and trend charts.
+
+| File | Change |
+| --- | --- |
+| `src/app/(app)/layout.tsx` | Removed timed feedback toast and automatic notification checker; skipped ABHA tour stop |
+| `src/app/(app)/home/page.tsx` | Removed AI quota chip, ABHA links and Medicine Info shortcut; adjusted tool layout |
+| `src/components/home/notification-center.tsx` | Removed the daily symptom-logging notice |
+| `src/components/common/ai-quota-badge.tsx` | Removed unused quota badge component |
+| `src/app/(app)/badges/page.tsx` | Removed ABHA achievement and its state |
+| `src/app/(app)/more/page.tsx` | Added the Scan Medicine Strip link |
+| `src/lib/ai/quota.ts` | Set the backend default monthly AI limit to 300 |
+
+- Status: Version 0.1.0, Release 1 cleanup complete. `npm run typecheck` passed on the first attempt. Ready to push to GitHub/Vercel. Live browser, OAuth, Neon and AI integration testing are pending.
+- Next steps: Push to GitHub/Vercel and verify a clean mobile experience, including Home, family profiles, shared and claimed profiles, lab trends, medicine scanning and reminder behavior after disabling the automatic notification checker. Then proceed with Release 2, Home Vitals BP & Blood Sugar.

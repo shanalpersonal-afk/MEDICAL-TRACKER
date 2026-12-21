@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/db/prisma";
 import {
-  MONTHLY_AI_QUOTA,
   AI_FEATURES,
   DEFAULT_MEMBER_CAP,
 } from "@/constants/config";
+
+// Allow enough AI actions for multi-page lab reports and family use each month.
+const MONTHLY_AI_LIMIT = 300;
 
 // Type guard — the userOverride model may not exist on the Prisma client
 // if a deployment is running with a stale generated client (build cache).
@@ -78,7 +80,7 @@ export async function getQuotaStatus(userId: string): Promise<QuotaStatus> {
       ? Infinity
       : typeof override?.ai_quota_limit === "number"
         ? override.ai_quota_limit
-        : MONTHLY_AI_QUOTA;
+        : MONTHLY_AI_LIMIT;
 
   const envUnlimited = isUnlimitedByEnv(userId);
   const plan = override?.plan ?? null;

@@ -2,7 +2,6 @@
 
 import { useEffect, useState, Component, type ReactNode } from "react";
 import { useAuth } from "@/hooks/use-auth";
-import { useNotificationChecker } from "@/hooks/use-notification-checker";
 import { useSync } from "@/hooks/use-sync";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { OfflineIndicator } from "@/components/layout/offline-indicator";
@@ -11,7 +10,6 @@ import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { AppTour } from "@/components/tour/app-tour";
 import { APP_TOUR_STEPS, useAppTour } from "@/hooks/use-app-tour";
 import { SessionProvider } from "next-auth/react";
-import { toast } from "sonner";
 
 class ErrorBoundary extends Component<
   { children: ReactNode },
@@ -101,7 +99,7 @@ function ProtectedAppLayout({ children }: { children: ReactNode }) {
 }
 
 function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: string }) {
-  useNotificationChecker();
+  // Open the app without automatic notification or feedback prompts.
   useSync();
 
   useEffect(() => {
@@ -122,21 +120,6 @@ function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: s
         console.warn("dedupeSelfMembers failed:", err)
       )
     );
-
-    if (!sessionStorage.getItem("review-nudge-shown")) {
-      sessionStorage.setItem("review-nudge-shown", "1");
-      const timer = setTimeout(() => {
-        toast("🚧 This app is under development!", {
-          description: "Your review will help make the experience much better. Please share your feedback in the Review box under More → Feedback.",
-          duration: 8000,
-          action: {
-            label: "Review Now",
-            onClick: () => { window.location.href = "/more/feedback"; },
-          },
-        });
-      }, 2000);
-      return () => clearTimeout(timer);
-    }
   }, [userId]);
 
   return (
@@ -155,8 +138,10 @@ function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: s
 function AppTourController() {
   const { open, complete, skip } = useAppTour();
   if (!open) return null;
-  // Skip the tour stop for the retired Wellness tab.
-  const steps = APP_TOUR_STEPS.filter((step) => !step.selector?.includes("nav-wellness"));
+  // Skip tour stops for the retired Wellness tab and ABHA shortcut.
+  const steps = APP_TOUR_STEPS.filter(
+    (step) => !step.selector?.includes("nav-wellness") && !step.selector?.includes("home-abha")
+  );
   return (
     <AppTour
       steps={steps}
