@@ -3,9 +3,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
-import { buildBiomarkerReadings, buildReviewedLabRecord, reviewedLabReportSchema } from "@/lib/lab/review";
+import { buildReviewedLabRecord, reviewedLabReportSchema } from "@/lib/lab/review";
 import { uploadedMedicalFileSchema, verifyMedicalFileReceipt } from "@/app/api/uploadthing/medical-file";
 import { diagnosticReportSchema } from "../diagnostic/diagnostic-report";
+import { duplicateModeSchema, type ReportSaveSummary } from "@/lib/lab/overlap";
+import {
+  deleteUnreferencedReportFiles, findSameDayDuplicates, uniqueReviewedBiomarkers,
+  upsertBiomarkerReadingsForDate, upsertDiagnosticReportForDate,
+} from "@/lib/lab/same-day-reports";
 
 const saveCombinedReportSchema = z.object({
   memberId: z.string().min(1),
@@ -16,6 +21,7 @@ const saveCombinedReportSchema = z.object({
     report: diagnosticReportSchema,
   })).default([]),
   attachment: uploadedMedicalFileSchema.optional(),
+  mode: duplicateModeSchema,
 }).refine(({ report, diagnosticSections, healthRecordId, attachment }) => {
   const ids = [...(report ? [healthRecordId] : []), ...diagnosticSections.map((section) => section.healthRecordId)];
   return (!report || report.markers.length > 0) && ids.length > 0 && ids[0] === healthRecordId && new Set(ids).size === ids.length
@@ -32,72 +38,111 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Check the reviewed dates, biomarker values and diagnostic findings." }, { status: 400 });
     }
 
-    const { memberId, healthRecordId, report, diagnosticSections, attachment } = parsed.data;
+    const { memberId, healthRecordId, report, diagnosticSections, attachment, mode } = parsed.data;
     const result = await prisma.$transaction(async (tx) => {
       if (!canWriteMember(await getMemberAccessRole(authUser.userId, authUser.email, memberId, tx))) {
-        return { status: 403, error: "Forbidden" };
+        return { status: 403 as const, error: "Forbidden" };
       }
 
       // Verify the single upload receipt against the first record in the batch.
       const fileFields = attachment ? verifyMedicalFileReceipt(attachment, {
         userId: authUser.userId, memberId, recordId: healthRecordId,
       }) : undefined;
-      if (attachment && !fileFields) return { status: 400, error: "Invalid original file receipt." };
+      if (attachment && !fileFields) return { status: 400 as const, error: "Invalid original file receipt." };
 
       const recordIds = [...(report ? [healthRecordId] : []), ...diagnosticSections.map((section) => section.healthRecordId)];
       const existingRecords = await tx.healthRecord.findMany({ where: { id: { in: recordIds } } });
       for (const existing of existingRecords) {
         const isLab = !!report && existing.id === healthRecordId;
+        const expectedDate = isLab ? report.reportDate : diagnosticSections.find((section) => section.healthRecordId === existing.id)?.report.reportDate;
+        const expectedType = diagnosticSections.find((section) => section.healthRecordId === existing.id)?.report.reportType;
         if (existing.member_id !== memberId || existing.is_deleted ||
-          (isLab ? existing.type !== "lab_report" : !existing.tags.includes("diagnostic_report")) ||
+          (isLab ? existing.type !== "lab_report" : !existing.tags.includes("diagnostic_report") ||
+            existing.title !== expectedType) ||
+          existing.visit_date?.slice(0, 10) !== expectedDate ||
           (existing.fileKey && fileFields && existing.fileKey !== fileFields.fileKey) ||
           (!isLab && existing.fileKey !== fileFields?.fileKey)) {
-          return { status: 409, error: "A record ID is already in use or has been deleted." };
+          return { status: 409 as const, error: "A record ID is already in use or has been deleted." };
         }
       }
 
-      // Save all confirmed sections and biomarker readings in one transaction.
-      // Every record receives the same verified original-file metadata.
+      // Match current database readings inside the save transaction, even if the preview is stale.
+      const summary: ReportSaveSummary = { addedCount: 0, updatedCount: 0, skippedCount: 0 };
+      const savedRecordIds: string[] = [];
+      const replacedFileKeys: (string | null | undefined)[] = [];
       let count = 0;
       let previouslySaved = false;
+      let addedCanonicalNames: string[] = [];
       let labRecord = null;
       if (report) {
-        const fields = { ...buildReviewedLabRecord(report), ...fileFields };
-        labRecord = await tx.healthRecord.upsert({
-          where: { id: healthRecordId, member_id: memberId, type: "lab_report", is_deleted: false },
-          create: { id: healthRecordId, member_id: memberId, ...fields },
-          update: fields,
+        const markers = uniqueReviewedBiomarkers(report);
+        const { biomarkers } = await findSameDayDuplicates(tx, {
+          memberId, reportDate: report.reportDate,
+          canonicalNames: markers.map((marker) => marker.canonicalName),
+          diagnosticReportTypes: [],
         });
-        const previous = await tx.biomarkerReading.deleteMany({ where: { memberId, healthRecordId } });
-        const saved = await tx.biomarkerReading.createMany({ data: buildBiomarkerReadings(report, memberId, healthRecordId) });
-        count = saved.count;
-        previouslySaved = previous.count > 0;
+        const markersToSave = markers.filter((marker) => mode === "update" ||
+          !biomarkers.has(marker.canonicalName.toLowerCase()));
+        previouslySaved = biomarkers.size > 0;
+
+        // Keep prior source reports for their original files and any readings not in this upload.
+        // A fully skipped lab upload does not create an empty report record.
+        if (markersToSave.length) {
+          const fields = { ...buildReviewedLabRecord({ ...report, markers }), ...fileFields };
+          labRecord = await tx.healthRecord.upsert({
+            where: { id: healthRecordId, member_id: memberId, type: "lab_report", is_deleted: false },
+            create: { id: healthRecordId, member_id: memberId, ...fields },
+            update: fields,
+          });
+          savedRecordIds.push(labRecord.id);
+        } else {
+          labRecord = existingRecords.find((record) => record.id === healthRecordId) ?? null;
+          if (labRecord) savedRecordIds.push(labRecord.id);
+        }
+        const saved = await upsertBiomarkerReadingsForDate(tx, report, memberId, healthRecordId, mode, biomarkers);
+        summary.addedCount += saved.addedCount;
+        summary.updatedCount += saved.updatedCount;
+        summary.skippedCount += saved.skippedCount;
+        count = saved.addedCount + saved.updatedCount;
+        addedCanonicalNames = saved.addedCanonicalNames;
       }
 
+      // Preserve findings from multiple sections of the same type and date within one upload.
+      const diagnosticsByDateAndType = new Map<string, (typeof diagnosticSections)[number]>();
       for (const section of diagnosticSections) {
-        const details = section.report;
-        const fields = {
-          title: details.reportType,
-          visit_date: details.reportDate,
-          hospital_name: details.facilityName || null,
-          diagnosis: details.impression || null,
-          notes: JSON.stringify({ _type: "diagnostic_report_v1", ...details }),
-          tags: ["diagnostic_report", details.reportType],
-          ...fileFields,
-        };
-        await tx.healthRecord.upsert({
-          where: { id: section.healthRecordId, member_id: memberId, is_deleted: false },
-          create: { id: section.healthRecordId, member_id: memberId, type: "other", ...fields },
-          update: fields,
-        });
+        const key = section.report.reportDate + ":" + section.report.reportType;
+        const previous = diagnosticsByDateAndType.get(key);
+        if (previous) {
+          previous.report = {
+            ...previous.report,
+            facilityName: previous.report.facilityName || section.report.facilityName,
+            keyFindings: [...new Set([...previous.report.keyFindings, ...section.report.keyFindings])],
+            impression: [...new Set([previous.report.impression, section.report.impression].filter(Boolean))].join("\n"),
+          };
+        } else {
+          diagnosticsByDateAndType.set(key, { ...section });
+        }
       }
-      return { status: 200, count, previouslySaved, recordIds, labRecord };
-    }, { isolationLevel: "Serializable" });
+      for (const section of diagnosticsByDateAndType.values()) {
+        const saved = await upsertDiagnosticReportForDate(tx, memberId, section.healthRecordId, section.report, fileFields ?? undefined, mode);
+        savedRecordIds.push(saved.id);
+        replacedFileKeys.push(saved.replacedFileKey);
+        if (saved.action === "added") summary.addedCount++;
+        else if (saved.action === "updated") summary.updatedCount++;
+        else summary.skippedCount++;
+      }
+      return { status: 200 as const, count, previouslySaved, recordIds: savedRecordIds, labRecord, summary, addedCanonicalNames, replacedFileKeys };
+    }, { isolationLevel: "Serializable", timeout: 30_000 });
 
     if (result.status !== 200) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
-    return NextResponse.json({ healthRecordId, count: result.count, previouslySaved: result.previouslySaved, recordIds: result.recordIds, labRecord: result.labRecord });
+    await deleteUnreferencedReportFiles(result.replacedFileKeys);
+    return NextResponse.json({
+      healthRecordId: result.recordIds[0] ?? healthRecordId,
+      count: result.count, previouslySaved: result.previouslySaved, recordIds: result.recordIds, labRecord: result.labRecord,
+      ...result.summary, addedCanonicalNames: result.addedCanonicalNames,
+    });
   } catch (error) {
     console.error("Combined report save failed:", error instanceof Error ? error.message : String(error));
     return NextResponse.json({ error: "Couldn't save the report. Please try again." }, { status: 500 });

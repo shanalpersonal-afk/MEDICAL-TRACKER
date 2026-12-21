@@ -8,6 +8,7 @@ import { canWriteMember, getMemberAccessRole, memberAccessWhere, type MemberAcce
 import { enforceQuota } from "@/lib/ai/quota";
 import { callGemini, parseJsonResponse } from "@/lib/ai/gemini";
 import { trendSummarySchema } from "@/lib/lab/trends";
+import { normalizeBiomarkerName } from "@/lib/lab/normalize";
 
 const analyzeTrendsSchema = z.object({
   memberId: z.string().trim().min(1),
@@ -19,8 +20,8 @@ Use only the supplied results and dates. Identify key biomarkers that improved, 
 Describe possible cross-parameter patterns (metabolic, lipid, liver, thyroid or other relevant systems) supported by the data. Explain uncertainty and distinguish associations from causation. Never diagnose or recommend medication changes. Provide 3–5 practical questions to discuss with a doctor, using simple language.
 Return one JSON object with these keys: improved, worsened, stable, correlations, doctorQuestions (each an array of short strings), and limitations (a short string). Use empty arrays when there is insufficient evidence for a trend or correlation.`;
 
-function loadMemberTrendHistory(memberId: string, userId: string, email: string, database: Prisma.TransactionClient = prisma) {
-  return database.member.findFirst({
+async function loadMemberTrendHistory(memberId: string, userId: string, email: string, database: Prisma.TransactionClient = prisma) {
+  const member = await database.member.findFirst({
     where: { id: memberId, ...memberAccessWhere(userId, email) },
     select: {
       biomarker_readings: {
@@ -30,6 +31,21 @@ function loadMemberTrendHistory(memberId: string, userId: string, email: string,
       trend_insight: true,
     },
   });
+  if (!member) return null;
+
+  // Older uploads may already contain same-day duplicates. Display the newest
+  // stored reading for each marker and day without deleting historical rows.
+  const sameDayReadings = new Map<string, BiomarkerReading>();
+  for (const reading of member.biomarker_readings) {
+    const canonicalName = normalizeBiomarkerName(reading.canonicalName);
+    const key = JSON.stringify([canonicalName.toLowerCase(), reading.reportDate.toISOString().slice(0, 10)]);
+    const previous = sameDayReadings.get(key);
+    if (!previous || reading.createdAt > previous.createdAt ||
+      (reading.createdAt.getTime() === previous.createdAt.getTime() && reading.id > previous.id)) {
+      sameDayReadings.set(key, { ...reading, canonicalName });
+    }
+  }
+  return { ...member, biomarker_readings: [...sameDayReadings.values()] };
 }
 
 // Detect changed readings even when editing a report leaves the total count unchanged.

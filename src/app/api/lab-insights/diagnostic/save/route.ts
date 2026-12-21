@@ -5,12 +5,15 @@ import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 import { uploadedMedicalFileSchema, verifyMedicalFileReceipt } from "@/app/api/uploadthing/medical-file";
 import { diagnosticReportSchema } from "../diagnostic-report";
+import { duplicateModeSchema } from "@/lib/lab/overlap";
+import { deleteUnreferencedReportFiles, upsertDiagnosticReportForDate } from "@/lib/lab/same-day-reports";
 
 const saveDiagnosticReportSchema = z.object({
   memberId: z.string().min(1),
   healthRecordId: z.string().uuid(),
   report: diagnosticReportSchema,
   attachment: uploadedMedicalFileSchema,
+  mode: duplicateModeSchema,
 });
 
 export async function POST(request: NextRequest) {
@@ -19,37 +22,33 @@ export async function POST(request: NextRequest) {
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const parsed = saveDiagnosticReportSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Check the report details and date." }, { status: 400 });
-    const { memberId, healthRecordId, report, attachment } = parsed.data;
-    return await prisma.$transaction(async (tx) => {
+    const { memberId, healthRecordId, report, attachment, mode } = parsed.data;
+    const result = await prisma.$transaction(async (tx) => {
       if (!canWriteMember(await getMemberAccessRole(user.id, user.email, memberId, tx))) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        return { status: 403 as const, error: "Forbidden" };
       }
       const fileFields = verifyMedicalFileReceipt(attachment, { userId: user.id, memberId, recordId: healthRecordId });
-      if (!fileFields) return NextResponse.json({ error: "Invalid original file receipt." }, { status: 400 });
+      if (!fileFields) return { status: 400 as const, error: "Invalid original file receipt." };
 
       const existing = await tx.healthRecord.findUnique({ where: { id: healthRecordId } });
       if (existing && (existing.member_id !== memberId || existing.is_deleted ||
-          !existing.tags.includes("diagnostic_report") || existing.fileKey !== fileFields.fileKey)) {
-        return NextResponse.json({ error: "This record ID is already in use." }, { status: 409 });
+          !existing.tags.includes("diagnostic_report") || existing.title !== report.reportType ||
+          existing.visit_date?.slice(0, 10) !== report.reportDate || existing.fileKey !== fileFields.fileKey)) {
+        return { status: 409 as const, error: "This record ID is already in use." };
       }
 
-      // Store diagnostics using the compatible Other record type and dedicated report metadata.
-      const fields = {
-        title: report.reportType,
-        visit_date: report.reportDate,
-        hospital_name: report.facilityName || null,
-        diagnosis: report.impression || null,
-        notes: JSON.stringify({ _type: "diagnostic_report_v1", ...report }),
-        tags: ["diagnostic_report", report.reportType],
-        ...fileFields,
-      };
-      await tx.healthRecord.upsert({
-        where: { id: healthRecordId, member_id: memberId, is_deleted: false },
-        create: { id: healthRecordId, member_id: memberId, type: "other", ...fields },
-        update: fields,
-      });
-      return NextResponse.json({ healthRecordId }, { status: 201 });
+      const saved = await upsertDiagnosticReportForDate(tx, memberId, healthRecordId, report, fileFields, mode);
+      return { status: 200 as const, saved };
     }, { isolationLevel: "Serializable" });
+    if (result.status !== 200) return NextResponse.json({ error: result.error }, { status: result.status });
+    const { saved } = result;
+    await deleteUnreferencedReportFiles([saved.replacedFileKey]);
+    return NextResponse.json({
+      healthRecordId: saved.id,
+      addedCount: Number(saved.action === "added"),
+      updatedCount: Number(saved.action === "updated"),
+      skippedCount: Number(saved.action === "skipped"),
+    }, { status: saved.action === "added" ? 201 : 200 });
   } catch (error) {
     console.error("Diagnostic report save failed", error instanceof Error ? error.message : String(error));
     return NextResponse.json({ error: "Couldn't save the diagnostic report. Please retry." }, { status: 500 });

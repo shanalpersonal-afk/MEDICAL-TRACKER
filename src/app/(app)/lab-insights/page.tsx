@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useRef } from "react";
+import { Suspense, useState, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db/dexie";
@@ -28,21 +28,20 @@ import { useHealthMetrics } from "@/hooks/use-health-metrics";
 import { handleQuotaError } from "@/lib/ai/quota-client";
 import { normalizeBiomarkerName, parseBiomarkerValue, splitBiomarkerResult } from "@/lib/lab/normalize";
 import {
-  buildReviewedLabRecord,
   createReviewedBiomarker,
   getReviewReportDate,
+  isValidReportDate,
   reviewedLabReportSchema,
   type ReviewedBiomarker,
 } from "@/lib/lab/review";
 import { toast } from "sonner";
 import { TrendsAndAIInsights } from "./trends-and-ai-insights";
 import { useAccessibleMembers } from "../family/use-member-access";
-import type { AccessibleMember } from "../family/use-member-access";
-import type { MemberHealthRecord } from "../family/use-member-access";
 import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
 import { compressDataUrl, uploadOriginalMedicalFile, validateMedicalFile } from "./upload-original-file";
 import { createDiagnosticReview, DiagnosticSectionsReview, type ReviewedDiagnosticSection } from "./diagnostic-report-upload";
 import { renderCombinedReportPages } from "./render-report-pages";
+import type { DuplicateMode, ReportSaveSummary, SameDayCheck, SameDayDuplicates } from "@/lib/lab/overlap";
 import { diagnosticReportSchema, type ExtractedDiagnosticReport } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
 
 /**
@@ -204,6 +203,13 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     ?? (memberSelection === null ? preferredMemberId || (members.length === 1 ? members[0].id : "") : "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [duplicateMode, setDuplicateMode] = useState<DuplicateMode>("update");
+  const [saveSummary, setSaveSummary] = useState<ReportSaveSummary | null>(null);
+  const [duplicatePreview, setDuplicatePreview] = useState<{
+    key: string;
+    days: { check: SameDayCheck; matches: SameDayDuplicates }[];
+    error: boolean;
+  } | null>(null);
   const [trendRefreshCount, setTrendRefreshCount] = useState(0);
   const [trendMemberId, setTrendMemberId] = useState("");
   // Review the extracted values before saving them to the member's records.
@@ -212,6 +218,62 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   const [pendingRecord, setPendingRecord] = useState<{ id: string } | null>(null);
   // Multi-page PDF progress state
   const [pageProgress, setPageProgress] = useState<{ current: number; total: number; stage: "rendering" | "analyzing" | "" }>({ current: 0, total: 0, stage: "" });
+
+  // Group checks by reviewed date, including diagnostics with a different examination date.
+  const checksByDate = new Map<string, SameDayCheck>();
+  if (selectedMemberId && review && !saved) {
+    if (isValidReportDate(review.reportDate) && review.markers.length) {
+      checksByDate.set(review.reportDate, {
+        memberId: selectedMemberId,
+        reportDate: review.reportDate,
+        canonicalNames: [...new Set(review.markers.map((marker) => normalizeBiomarkerName(marker.canonicalName)).filter(Boolean))],
+        diagnosticReportTypes: [],
+      });
+    }
+    for (const section of diagnosticSections) {
+      if (!isValidReportDate(section.reportDate)) continue;
+      const check = checksByDate.get(section.reportDate) ?? {
+        memberId: selectedMemberId, reportDate: section.reportDate, canonicalNames: [], diagnosticReportTypes: [],
+      };
+      if (!check.diagnosticReportTypes.includes(section.reportType)) check.diagnosticReportTypes.push(section.reportType);
+      checksByDate.set(section.reportDate, check);
+    }
+  }
+  const duplicateCheckKey = JSON.stringify([...checksByDate.values()]);
+  const checkingDuplicates = duplicateCheckKey !== "[]" && duplicatePreview?.key !== duplicateCheckKey;
+
+  // Refresh the preview after date, marker name, or diagnostic type edits.
+  useEffect(() => {
+    const checks: SameDayCheck[] = JSON.parse(duplicateCheckKey);
+    if (!checks.length) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const days = await Promise.all(checks.map(async (check) => {
+          const response = await fetch("/api/lab-insights/check-duplicates", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(check),
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error("Overlap check failed");
+          const matches: SameDayDuplicates = await response.json();
+          return { check, matches };
+        }));
+        if (!controller.signal.aborted) setDuplicatePreview({ key: duplicateCheckKey, days, error: false });
+      } catch {
+        if (!controller.signal.aborted) setDuplicatePreview({ key: duplicateCheckKey, days: [], error: true });
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [duplicateCheckKey]);
+
+  const currentPreview = duplicatePreview?.key === duplicateCheckKey ? duplicatePreview : null;
+  const overlappingDays = currentPreview?.days.filter(({ matches }) =>
+    matches.biomarkers.length || matches.diagnosticReportTypes.length) ?? [];
 
   // Live count of saved lab_reports for the selected member, used to
   // gate the "Compare with Previous Report" button — only show it once
@@ -269,6 +331,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setPendingAttachment(null);
     setImageBlob(file);
     setSaved(false);
+    setDuplicateMode("update");
+    setDuplicatePreview(null);
+    setSaveSummary(null);
     setInsights(null);
     setReview(null);
     setDiagnosticSections([]);
@@ -661,13 +726,16 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setPendingAttachment(null);
     setSelectedMemberId(null);
     setSaved(false);
+    setDuplicateMode("update");
+    setDuplicatePreview(null);
+    setSaveSummary(null);
     setSaving(false);
   };
 
   // Upload once and submit every reviewed section together using stable record IDs.
   async function saveReviewedReport() {
     const selectedMember = members.find((member) => member.id === selectedMemberId);
-    if (!selectedMember || !imageBlob || !insights || !review || saving || isAnalyzing || requestedViewer) return;
+    if (!selectedMember || !imageBlob || !insights || !review || saving || isAnalyzing || requestedViewer || checkingDuplicates) return;
 
     const parsedLab = review.markers.length ? reviewedLabReportSchema.safeParse({
       ...review,
@@ -697,29 +765,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
     setSaving(true);
     try {
-      let recordId = pendingRecord?.id;
-      if (!recordId) {
-        const existingResponse = await fetch(`/api/members/${encodeURIComponent(selectedMemberId)}`, { cache: "no-store" });
-        if (!existingResponse.ok) throw new Error("Couldn't load the member's records.");
-        const result = await existingResponse.json() as { member: AccessibleMember; records: MemberHealthRecord[]; deletedRecordIds?: string[] };
-        if (result.member.accessRole === "VIEWER") throw new Error("Forbidden");
-        if (report) {
-          const recordFields = buildReviewedLabRecord(report);
-          const local = selectedMember.isShared ? [] : await db.records.where("member_id").equals(selectedMemberId).filter((record) => !record.is_deleted).toArray();
-          const existingRecords = [...result.records, ...local.filter((record) => !result.records.some((server) => server.id === record.id) && !result.deletedRecordIds?.includes(record.id))]
-            .filter((record) => record.type === "lab_report" && record.visit_date === report.reportDate
-              && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase());
-          const identicalRecord = existingRecords.find((record) => record.notes === recordFields.notes);
-          if (existingRecords.length && (!identicalRecord || result.records.some((record) => record.id === identicalRecord.id && record.fileKey))) {
-            toast.error("This lab report is already saved (same date and lab).");
-            return;
-          }
-          recordId = identicalRecord?.id ?? crypto.randomUUID();
-        } else {
-          recordId = confirmedDiagnostics[0].healthRecordId;
-        }
-        setPendingRecord({ id: recordId });
-      }
+      const recordId = pendingRecord?.id ?? (report ? crypto.randomUUID() : confirmedDiagnostics[0].healthRecordId);
+      setPendingRecord({ id: recordId });
 
       let attachment = pendingAttachment;
       if (!attachment) {
@@ -729,7 +776,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       const response = await fetch("/api/lab-insights/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, diagnosticSections: confirmedDiagnostics, attachment }),
+        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, diagnosticSections: confirmedDiagnostics, attachment, mode: duplicateMode }),
       });
       const savedReport = await response.json();
       if (!response.ok) throw new Error(savedReport.error || "Couldn't save the report. Please retry.");
@@ -739,11 +786,15 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       if (report && !selectedMember.isShared) {
         try {
           if (savedReport.labRecord) {
-            const cachedRecord = await db.records.get(recordId);
+            const cachedRecord = await db.records.get(savedReport.labRecord.id);
             await db.records.put({ ...cachedRecord, ...savedReport.labRecord });
           }
-          if (!savedReport.previouslySaved) {
-            savedVitals = await autoSaveVitalsFromMarkers(report.markers.map((marker) => ({
+          const addedNames = new Set<string>(savedReport.addedCanonicalNames);
+          const addedMarkers = [...new Map(report.markers
+            .filter((marker) => addedNames.has(normalizeBiomarkerName(marker.canonicalName)))
+            .map((marker) => [normalizeBiomarkerName(marker.canonicalName), marker])).values()];
+          if (addedMarkers.length) {
+            savedVitals = await autoSaveVitalsFromMarkers(addedMarkers.map((marker) => ({
               name: normalizeBiomarkerName(marker.canonicalName),
               value: [marker.result, marker.unit].filter(Boolean).join(" "),
             })), selectedMemberId, report.reportDate, addMetric);
@@ -753,6 +804,11 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           toast.warning("Report saved. Some local data couldn't be refreshed.");
         }
       }
+      setSaveSummary({
+        addedCount: savedReport.addedCount,
+        updatedCount: savedReport.updatedCount,
+        skippedCount: savedReport.skippedCount,
+      });
       setSaved(true);
       setTrendMemberId(selectedMemberId);
       setTrendRefreshCount((count) => count + 1);
@@ -1056,6 +1112,40 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
             </>}
             <DiagnosticSectionsReview sections={diagnosticSections} locked={reviewLocked} onChange={setDiagnosticSections} />
 
+            {!saved && checkingDuplicates && <p role="status" className="text-sm text-muted-foreground">Checking for existing results on the reviewed dates…</p>}
+            {!saved && (overlappingDays.length > 0 || currentPreview?.error) && (
+              <Card className="border-amber-200 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/30">
+                <CardContent className="py-4 space-y-3">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold"><Info className="h-4 w-4" />Existing report results</h3>
+                  {currentPreview?.error && <p className="text-sm">Couldn't preview existing results. Your selection will still apply when you save.</p>}
+                  {overlappingDays.map(({ check, matches }) => {
+                    const date = new Date(check.reportDate + "T00:00:00Z").toLocaleDateString("en-GB", {
+                      day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+                    });
+                    return <div key={check.reportDate} className="space-y-1 text-sm">
+                      {matches.biomarkers.length > 0 && <p>{matches.biomarkers.length} of {check.canonicalNames.length} markers already exist for {date} (possibly an interim or updated report).</p>}
+                      {matches.diagnosticReportTypes.length > 0 && <p>Existing diagnostic reports for {date}: {matches.diagnosticReportTypes.join(", ")}.</p>}
+                      {matches.biomarkers.length > 0 && <details className="text-xs text-muted-foreground">
+                        <summary className="cursor-pointer">View existing marker values</summary>
+                        <ul className="mt-1 space-y-1">
+                          {matches.biomarkers.map((marker) => <li key={marker.canonicalName}>{marker.canonicalName} — {[marker.value ?? marker.valueText ?? "No value", marker.unit].filter((value) => value !== null).join(" ")}</li>)}
+                        </ul>
+                      </details>}
+                    </div>;
+                  })}
+                  <label className="block space-y-1 text-sm font-medium">
+                    How should existing results be handled?
+                    <select className="w-full rounded-xl border bg-background p-2.5 text-sm" disabled={reviewLocked} value={duplicateMode}
+                      onChange={(event) => setDuplicateMode(event.target.value as DuplicateMode)}>
+                      <option value="update">Update existing &amp; add new (Recommended)</option>
+                      <option value="skip">Skip existing, only add new markers</option>
+                    </select>
+                  </label>
+                  <p className="text-xs text-muted-foreground">This choice also applies to overlapping diagnostic reports.</p>
+                </CardContent>
+              </Card>
+            )}
+
             {/* ─── Save to Family Member ─────────────────────────── */}
             {!saved ? (
               <Card className="border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30">
@@ -1076,7 +1166,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
                   <Button
                     className="w-full"
-                    disabled={!canUpload || !selectedMemberId || (!review.markers.length && !diagnosticSections.length) || (review.markers.length > 0 && !review.reportDate) || diagnosticSections.some((section) => !section.reportDate) || saving || isAnalyzing}
+                    disabled={checkingDuplicates || !canUpload || !selectedMemberId || (!review.markers.length && !diagnosticSections.length) || (review.markers.length > 0 && !review.reportDate) || diagnosticSections.some((section) => !section.reportDate) || saving || isAnalyzing}
                     onClick={saveReviewedReport}
                   >
                     {saving ? (
@@ -1093,9 +1183,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                   <div className="flex items-center gap-2">
                     <Check className="h-5 w-5 text-green-600" />
                     <span className="text-sm font-semibold text-green-800 dark:text-green-300">
-                      Report saved to {members.find((m) => m.id === selectedMemberId)?.name || "member"}&apos;s records
+                      {saveSummary && !saveSummary.addedCount && !saveSummary.updatedCount
+                        ? "Existing results kept"
+                        : `Report saved to ${members.find((m) => m.id === selectedMemberId)?.name || "member"}'s records`}
                     </span>
                   </div>
+                  {saveSummary && <p className="text-sm" role="status">
+                    {saveSummary.addedCount} added · {saveSummary.updatedCount} updated · {saveSummary.skippedCount} skipped
+                  </p>}
                   {/* Compare button — only when this member has 2+ saved
                       lab_reports (this one + at least one prior).
                       Hidden on the first-ever report (nothing to compare). */}
