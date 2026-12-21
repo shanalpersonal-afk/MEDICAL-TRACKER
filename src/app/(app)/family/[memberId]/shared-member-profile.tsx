@@ -11,6 +11,7 @@ import { MemberAvatar } from "@/components/family/member-avatar";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
 import type { AccessibleMember } from "../use-member-access";
 import type { HealthRecord } from "@/lib/db/schema";
+import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 
 function ReportNotes({ notes }: { notes: string }) {
   try {
@@ -35,6 +36,7 @@ function ReportNotes({ notes }: { notes: string }) {
 }
 
 export function SharedMemberProfile({ member, records, reload }: { member: AccessibleMember; records: HealthRecord[]; reload: () => void }) {
+  const homeVitals = useHomeVitals(member.id);
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState("");
   const [title, setTitle] = useState("");
@@ -80,12 +82,16 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
             {member.allergies.length > 0 && <p>Allergies · {member.allergies.join(", ")}</p>}
             {member.chronic_conditions.length > 0 && <p>Conditions · {member.chronic_conditions.join(", ")}</p>}
           </div>
-          {canWrite && <div className="flex flex-wrap gap-2">
-            <Link href={`/lab-insights?memberId=${encodeURIComponent(member.id)}`} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-teal-300 p-3 text-sm font-bold text-teal-950"><Plus className="h-4 w-4" /> Upload Lab Report</Link>
-            <Link href={`/family/${member.id}/edit`} className="flex items-center gap-2 rounded-xl border border-white/20 p-3 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>
+          {canWrite && <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <Link href={`/lab-insights?memberId=${encodeURIComponent(member.id)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950"><Plus className="h-4 w-4 shrink-0" /> Upload Lab Report</Link>
+              <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
+            </div>
+            <Link href={`/family/${member.id}/edit`} className="flex items-center justify-center gap-2 rounded-xl border border-white/20 p-3 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>
           </div>}
         </section>
 
+        <HomeVitalsCard data={homeVitals} canWrite={canWrite} />
         <MemberBiomarkerInsights key={`${member.id}-${member.accessRole}`} memberId={member.id} />
 
         <section className="space-y-3">

@@ -4,7 +4,7 @@
 
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Release 1 Polish & Trust cleanup is complete. Version 0.1.0 passes typecheck and is ready to push to GitHub/Vercel for family testing. After verifying the mobile experience, proceed with Release 2, Home Vitals BP & Blood Sugar.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust) and 2 (Home Vitals) are implemented. Version 0.1.0 is ready for family testing and GitHub/Vercel deployment. Next is Release 3, Prescription Upload for Long-Term vs. Short-Term Medicines.
 
 ## Technology
 
@@ -26,6 +26,7 @@ Google OAuth must have `http://localhost:3000/api/auth/callback/google` as an au
 
 - Authentication: `src/app/(auth)/login`, `onboarding`, `verify`, and `src/app/api/auth/[...nextauth]/route.ts`.
 - Family profiles: `src/app/(app)/family` includes member details, editing, insights, emergency information, and sharing.
+- Home Vitals: `src/app/api/members/[id]/vitals/route.ts` and `src/app/(app)/family/[memberId]/home-vitals.tsx` provide member-specific logging and charts.
 - Lab insights: `src/app/(app)/lab-insights/page.tsx`, `src/app/api/lab-insights/route.ts` (extraction, summary and comparison), `src/app/api/lab-insights/save/route.ts` (reviewed report and biomarker persistence), and `src/app/api/lab-insights/trends/route.ts` (saved biomarker trends and cached AI correlations).
 - Lab extraction: `src/app/api/extract/route.ts`, `src/lib/ocr/tesseract.ts`, `src/lib/lab/normalize.ts`, `src/lib/ai/extract-prescription.ts`, and `src/lib/pdf/extract-pages.ts`.
 - Other API groups include family, members, AI doctor, medicine info, and sharing.
@@ -317,3 +318,22 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0, Release 1 cleanup complete. `npm run typecheck` passed on the first attempt. Ready to push to GitHub/Vercel. Live browser, OAuth, Neon and AI integration testing are pending.
 - Next steps: Push to GitHub/Vercel and verify a clean mobile experience, including Home, family profiles, shared and claimed profiles, lab trends, medicine scanning and reminder behavior after disabling the automatic notification checker. Then proceed with Release 2, Home Vitals BP & Blood Sugar.
+
+## Release 2 Home Vitals (version 0.1.0)
+
+- Added `GET`, `POST` and `DELETE` at `/api/members/[id]/vitals` for Neon-backed home readings. The routes use the Auth.js identity and `getMemberAccessRole` within transactions. Owners, Co-Managers and Viewers can read chronological history. Owners and Co-Managers can save and soft-delete readings by ID. The API returns 401 for unauthenticated requests and 403 for unauthorized access or Viewer writes.
+- Reused the existing `HealthMetric` model. Its `member_id`, `type`, JSON `value`, `recorded_at`, `notes` and `is_deleted` fields support all required data. BP is one `bp` row containing systolic, diastolic and unit (mmHg), with one recorded timestamp. Sugar types are `fasting_sugar`, `pp_sugar` and `random_sugar` (mg/dL). Weight, pulse and SpO2 use kg, bpm and percent. The JSON value carries each unit. Existing compatible metric objects are normalized for charts, and legacy sugar readings show timing unspecified. Validation rejects missing, non-finite, negative and out-of-bounds inputs, inverted BP pairs, invalid timestamps and notes over 240 characters. A stable client reading ID allows safe retry, and BP deletion removes the entire pair logically.
+- Added the 10-second mobile logger next to Upload Lab Report on the owned and shared member profiles. Blood Pressure, Blood Sugar and Weight / Other chips select the appropriate numeric inputs. The local date/time defaults to now and is editable, with an optional note. Viewer profiles hide both the logger and deletion buttons.
+- The Home Vitals card shows the latest BP, sugar (including timing), weight, pulse and SpO2 with their own dates. Any row expands into an interactive Recharts chart and recent readings, including timestamp, note and role-protected deletion. BP plots Systolic and Diastolic together, while sugar plots separate timing series. The existing lab biomarker insights and profile claiming flows are retained.
+
+| File | New or modified functions / UI |
+| --- | --- |
+| `src/app/api/members/[id]/vitals/route.ts` | `GET`, `POST`, `DELETE`: authenticated and role-protected history, save and soft-delete |
+| `src/app/api/members/[id]/vitals/vitals-model.ts` | `vitalInputSchema`, `createMetricValue`, `normalizeVitalReading`, `VITAL_CONFIG`, `VitalInput`, `VitalReading` |
+| `src/app/(app)/family/[memberId]/home-vitals.tsx` | `useHomeVitals`, `LogVitalDialog`, `HomeVitalsCard`, `VitalTrendChart`, date and value formatting |
+| `src/app/(app)/family/[memberId]/page.tsx` | `OwnedMemberDetail` adds header logger and Home Vitals card |
+| `src/app/(app)/family/[memberId]/shared-member-profile.tsx` | `SharedMemberProfile` adds shared history and Co-Manager logging/deletion |
+
+- Database: Existing `HealthMetric` and `Member` schema unchanged. Release 2 does not require `npx prisma db push` or Prisma Client regeneration if the prior schema is already deployed. The existing sync and legacy Insights metric flows were outside the scan scope; the new profile logger reads and writes directly through the member vitals API.
+- Status: Version 0.1.0, ready to test and deploy. `npm run typecheck` passed. Mocked API and validation checks passed for authorization, numeric and timestamp validation, notes, BP pairing, retry safety, legacy metric normalization, chronological history and scoped soft deletion. Live Neon persistence, cross-device legacy sync, mobile entry time and chart interactions still need deployment testing.
+- Next steps: Deploy to Vercel and verify owner, Co-Manager and Viewer profiles on mobile, including all vital types, edited timestamp, reload, same-time readings, chart expansion and deletion. Then proceed with Release 3, Prescription Upload for Long-Term vs. Short-Term Medicines.

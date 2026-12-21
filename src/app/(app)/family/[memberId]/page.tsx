@@ -32,6 +32,7 @@ import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insigh
 import { useAccessibleMember } from "../use-member-access";
 import { ShareProfileDialog } from "./share-profile-dialog";
 import { SharedMemberProfile } from "./shared-member-profile";
+import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 
 // Plain-language chip labels (R1 elder-friendly spec).
 const FILTER_PLAIN_LABELS: Record<RecordType, string> = {
@@ -60,6 +61,7 @@ export default function MemberDetailPage({
 
 function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverData: NonNullable<ReturnType<typeof useAccessibleMember>["data"]> }) {
   const router = useRouter();
+  const homeVitals = useHomeVitals(memberId);
   const { member: localMember, isLoading } = useMember(memberId);
   const member = localMember?.user_id === serverData.member.user_id ? localMember : serverData.member;
   const { deleteMember } = useMembers();
@@ -217,10 +219,13 @@ function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverD
           </div>
         </div>
 
-        {/* Open lab upload with the current family member already selected. */}
-        <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="mt-5 flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-300 px-4 py-2.5 text-sm font-bold text-teal-950 transition-colors hover:bg-teal-200">
-          <Plus className="h-4 w-4" /> Upload Lab Report
-        </Link>
+        {/* Quick actions use the current member for both lab reports and home readings. */}
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950 transition-colors hover:bg-teal-200">
+            <Plus className="h-4 w-4 shrink-0" /> Upload Lab Report
+          </Link>
+          <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
+        </div>
 
         {/* Quick row: Download + Share */}
         <div className="flex gap-2 mt-3">
@@ -251,6 +256,7 @@ function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverD
       </div>
 
       <div className="px-4 pt-4 space-y-4">
+        {!search && <HomeVitalsCard data={homeVitals} canWrite />}
         {/* Show the saved clinical summary and prioritized biomarkers before records. */}
         {!search && <MemberBiomarkerInsights key={memberId} memberId={memberId} />}
 
