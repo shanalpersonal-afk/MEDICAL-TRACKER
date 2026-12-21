@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { RECORD_TYPE_LABELS } from "@/constants/config";
 import type { MemberHealthRecord } from "../use-member-access";
 import { db } from "@/lib/db/dexie";
+import { RetryMissingPagesDialog } from "./retry-missing-pages-dialog";
+import { extractionMetaSchema } from "@/app/api/lab-insights/extraction-meta";
 
 function ReportNotes({ notes }: { notes: string }) {
   try {
@@ -57,6 +59,8 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(record.title);
   const [busy, setBusy] = useState(false);
+  const parsedAudit = extractionMetaSchema.safeParse(record.extractionMeta);
+  const extractionMeta = parsedAudit.success ? parsedAudit.data : null;
   const diagnostic = readDiagnosticDetails(record);
   const recordType = diagnostic?.reportType ?? (record.tags.includes("medical_report_attachment") ? "Medical Report" : record.type === "lab_report" ? "Lab Report" : record.type === "prescription" ? "Prescription" : RECORD_TYPE_LABELS[record.type] ?? record.type);
   let summary = record.type === "prescription" ? record.notes : null;
@@ -118,11 +122,12 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
     {/* Original file viewing is available to every member access role. */}
     {record.fileUrl && <div className="flex flex-wrap items-center gap-2">
       <a href={`${endpoint}?original=1`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 text-sm font-semibold text-primary"><ExternalLink className="h-4 w-4" /> View Original File</a>
-      {record.extractionMeta?.status === "partial" && record.extractionMeta.failedPages.length > 0 && (
-        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">⚠️ Partial read: Pages {record.extractionMeta.failedPages.join(", ")} not extracted</span>
-      )}
-      {record.extractionMeta?.status === "complete" && <span className="text-xs text-muted-foreground">✓ All {record.extractionMeta.totalPages} pages read</span>}
-      {!!record.extractionMeta?.noMedicalDataPages.length && <span className="text-xs text-muted-foreground">No medical data on Pages {record.extractionMeta.noMedicalDataPages.join(", ")}</span>}
+      {extractionMeta?.status === "partial" && extractionMeta.failedPages.length > 0 && <>
+        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">⚠️ Partial read: Pages {extractionMeta.failedPages.join(", ")} not extracted</span>
+        {canWrite && record.fileMimeType === "application/pdf" && <RetryMissingPagesDialog record={record} previousMeta={extractionMeta} disabled={busy} owned={owned} reload={reload} />}
+      </>}
+      {extractionMeta?.status === "complete" && <span className="text-xs text-muted-foreground">✓ All {extractionMeta.totalPages} pages read</span>}
+      {!!extractionMeta?.noMedicalDataPages.length && <span className="text-xs text-muted-foreground">No medical data on Pages {extractionMeta.noMedicalDataPages.join(", ")}</span>}
     </div>}
     {record.image_urls.filter((url) => /^https?:\/\/|^data:(?:image\/|application\/pdf;)/i.test(url)).map((url, index) => (
       <a key={index} href={url} download={`report-${index + 1}`} target="_blank" rel="noopener noreferrer" className="block text-sm font-medium text-primary underline">Report attachment {index + 1}</a>

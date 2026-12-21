@@ -137,8 +137,13 @@ function BiomarkerTrendChart({ readings }: { readings: SavedBiomarkerReading[] }
   );
 }
 
+type MemberClinicalTrendData = MemberTrendData & {
+  accessRole: "OWNER" | "EDITOR" | "VIEWER";
+  hasClinicalData: boolean;
+};
+
 export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
-  const [data, setData] = useState<(MemberTrendData & { accessRole: "OWNER" | "EDITOR" | "VIEWER" }) | null>(null);
+  const [data, setData] = useState<MemberClinicalTrendData | null>(null);
   const [error, setError] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
@@ -167,7 +172,7 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
 
   // AI is requested only on demand. Keep the previous cached result visible while refreshing.
   async function analyzeMemberTrends() {
-    if (!data || data.accessRole === "VIEWER") return;
+    if (!data?.hasClinicalData || data.accessRole === "VIEWER" || isAnalyzing) return;
     setIsAnalyzing(true);
     setError("");
     try {
@@ -194,29 +199,25 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
       <p className="text-sm text-destructive" role="alert">{error}</p>
       <Button variant="outline" size="sm" onClick={reloadMemberTrends}>Retry loading trends</Button>
     </div>
-  ) : <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 className="h-4 w-4 animate-spin" /> Loading saved biomarkers...</p>;
-
-  if (!data.readingCount) {
-    return (
-      <section className="rounded-2xl border border-dashed border-border bg-card p-5 text-center space-y-3">
-        <FlaskConical className="mx-auto h-8 w-8 text-primary" />
-        <h2 className="text-base font-bold">No saved biomarkers yet</h2>
-        <p className="text-sm text-muted-foreground">{data.accessRole === "VIEWER" ? "Saved lab results will appear here when available." : "Upload a lab report to see this member’s results and track changes over time."}</p>
-        {data.accessRole !== "VIEWER" && <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
-          <Plus className="h-4 w-4" /> Upload First Lab Report
-        </Link>}
-      </section>
-    );
-  }
+  ) : <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 className="h-4 w-4 animate-spin" /> Loading clinical insights...</p>;
 
   const buckets = classifyMemberBiomarkers(data.groups);
 
   return (
-    <section className="min-w-0 space-y-5" aria-label="Member lab insights">
-      {/* Layer 1: cached clinical summary and the panel status overview. */}
-      <ClinicalSummaryCard data={data} canAnalyze={data.accessRole !== "VIEWER"} isAnalyzing={isAnalyzing} onAnalyze={analyzeMemberTrends} />
+    <section className="min-w-0 space-y-5" aria-label="Member clinical insights">
+      {/* The clinical summary is available even when there are no lab biomarkers. */}
+      {(data.hasClinicalData || data.insight) && <ClinicalSummaryCard data={data} canAnalyze={data.accessRole !== "VIEWER" && data.hasClinicalData} isAnalyzing={isAnalyzing} onAnalyze={analyzeMemberTrends} />}
       {error && <p role="alert" className="text-sm text-destructive">{error} <button className="underline" onClick={reloadMemberTrends}>Reload trends</button></p>}
-      <BiomarkerPanelOverview buckets={buckets} />
+      {data.readingCount > 0 ? <BiomarkerPanelOverview buckets={buckets} /> : (
+        <section className="rounded-2xl border border-dashed border-border bg-card p-5 text-center space-y-3">
+          <FlaskConical className="mx-auto h-8 w-8 text-primary" />
+          <h2 className="text-base font-bold">No saved biomarkers yet</h2>
+          <p className="text-sm text-muted-foreground">{data.accessRole === "VIEWER" ? "Saved lab results will appear here when available." : "Upload a lab report to see this member’s results and track changes over time."}</p>
+          {data.accessRole !== "VIEWER" && <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
+            <Plus className="h-4 w-4" /> Upload First Lab Report
+          </Link>}
+        </section>
+      )}
     </section>
   );
 }
@@ -239,7 +240,8 @@ function ClinicalSummaryCard({ data, canAnalyze, isAnalyzing, onAnalyze }: { dat
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
             <h2 className="flex items-center gap-2 text-lg font-bold tracking-tight"><Sparkles className="h-5 w-5 text-teal-200" /> AI Clinical Summary</h2>
-            <p className="text-xs text-teal-100/80">{data.readingCount} saved {data.readingCount === 1 ? "reading" : "readings"}{insight ? ` · Analyzed ${new Date(insight.updatedAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}` : ""}</p>
+            <p className="text-xs text-teal-100/80">Labs, Scans, Home Vitals &amp; Active Medicines</p>
+            {insight && <p className="text-xs text-teal-100/80">Analyzed {new Date(insight.updatedAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</p>}
           </div>
         </div>
         {canAnalyze && <Button size="sm" className="mt-3 bg-white text-teal-950 hover:bg-teal-50" disabled={isAnalyzing} onClick={onAnalyze}>
@@ -248,9 +250,9 @@ function ClinicalSummaryCard({ data, canAnalyze, isAnalyzing, onAnalyze }: { dat
         </Button>}
       </div>
       <div className="space-y-2.5 p-3 sm:p-4">
-        {!insight ? <p className="text-sm text-muted-foreground">{canAnalyze ? "Generate an analysis of saved lab results, possible patterns and questions to discuss with your doctor." : "A saved AI analysis will appear here once the profile owner or Co-Manager generates one."}</p> : (
+        {!insight ? <p className="text-sm text-muted-foreground">{canAnalyze ? "Generate an analysis of available clinical results, possible correlations and questions to discuss with your doctor." : "A saved AI analysis will appear here once the profile owner or Co-Manager generates one."}</p> : (
           <>
-            {insight.isStale && <p className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">New or edited readings are available.{canAnalyze ? " Refresh to include the latest results." : " The saved summary may be out of date."}</p>}
+            {insight.isStale && <p className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">Clinical data has changed since this analysis.{canAnalyze ? " Refresh to include the latest results." : " The saved summary may be out of date."}</p>}
             {headline && <div className="space-y-1 border-l-2 border-teal-600/40 pl-3">
               <h3 className="text-xs font-bold text-muted-foreground">{headline.title}</h3>
               <p className="text-sm leading-relaxed">{headline.items[0]}</p>

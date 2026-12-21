@@ -528,3 +528,41 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0. Public-read ACL fix applied. `npm run typecheck` passed on the first attempt after the ACL change. Ready to push and test Save. Live UploadThing upload and Neon save are pending verification.
 - Next steps: Push to GitHub/Vercel, then test saving `report2.pdf` and opening its original file.
+
+## Comprehensive AI Trend & Correlation (Step 1, version 0.1.0)
+
+- Upgraded `POST /api/lab-insights/trends` to synthesize laboratory biomarkers, the latest 10 saved diagnostic reports (including USG, Echo, ECG and X-Ray findings and impressions), 90 days of Home Vitals, and active long-term medicines. Diagnostic fields are extracted from the existing structured HealthRecord notes. Raw notes, OCR, original file contents and attachment URLs are excluded from the Gemini context.
+- Home Vitals are summarized by compatible measurement type and unit with the latest value/date, first date, count, minimum, maximum and average. BP systolic and diastolic and fasting, post-meal and random sugar are tracked separately. Medicine context includes name and dosage for active, non-deleted long-term courses.
+- The Gemini prompt requests evidence-based correlations across the available sources and comparisons of multiple diagnostic reports of the same type over time. It accounts for missing sources and distinguishes observed associations from causation. Members with only labs, scans, vitals or active medicines can generate analysis. The existing summary JSON format and OWNER/EDITOR generation permissions are retained.
+- The cached TrendInsight fingerprint includes all supplied clinical context. Existing lab-only caches become stale and the refresh action upserts the comprehensive analysis after rechecking permissions and clinical history. GET returns a clinical-data availability flag, allowing the shared profile AI Clinical Summary to display even with zero lab biomarkers. Viewers can read cached insights.
+- The profile summary subtitle now reads **Labs, Scans, Home Vitals & Active Medicines**. Refresh keeps the previous summary visible until the new result arrives, and the stale notice covers changes to any supplied clinical data.
+
+| File | New or modified functions and UI |
+| --- | --- |
+| `src/app/api/lab-insights/trends/route.ts` | `buildComprehensiveMemberContext`, `summarizeDiagnosticReport`, `summarizeRecentHomeVitals`, `hasClinicalData`, `hashMemberClinicalHistory`, `buildMemberTrendResponse`, `GET`, `POST`, `trendSystemInstruction` |
+| `src/app/(app)/lab-insights/trends-and-ai-insights.tsx` | `MemberBiomarkerInsights`, `analyzeMemberTrends`, `ClinicalSummaryCard`, `MemberClinicalTrendData` |
+
+- Status: Version 0.1.0, typecheck passing, ready for Step 2. `npm run typecheck` passed on the first attempt. Live Neon, Gemini and browser testing remain pending.
+- Next steps: Implement **Retry Missing Pages** on partial Timeline records.
+
+## Retry Missing Pages from Records & Timeline (Step 2, version 0.1.0)
+
+- Added **Retry Missing Pages (X, Y)** to saved partial PDF cards in owned and shared member profiles. The action is available to OWNER and EDITOR users when the original PDF and a valid partial-read audit are present. Viewers can still view the original file and audit. Images, missing originals and completed reports have no retry button.
+- The new authenticated PDF stream endpoint checks member access for OWNER, EDITOR and VIEWER, verifies the active record belongs to the member, validates the stored UploadThing HTTPS hostname and each redirect, and streams the PDF through the app origin with private, no-store headers. Browser PDF.js can read the original without an UploadThing CORS request.
+- The retry dialog downloads the saved PDF, verifies its page count against the saved audit, and prepares only the failed original page numbers using the Hybrid Text-First + Image-Fallback extractor. Upload and Timeline retry share the same text batching, image fallback, pacing, timeout and missing-page retry logic. The dialog shows progress, recovered markers and diagnostic sections for review, pages with no medical data and any remaining failures, including their reasons.
+- A member-authorized retry-save endpoint rechecks OWNER/EDITOR access, original identity and the saved audit in a serializable Neon transaction. It uses the existing same-day biomarker and diagnostic upsert helpers. It extends compatible same-file lab notes, creates a linked record for newly discovered lab/diagnostic sections where necessary, merges diagnostic findings and impressions, preserves other original attachments, and allows existing lab values to be kept or updated. No duplicate trend points are introduced by the same-day upsert.
+- Successful retries move pages into extracted or no-medical-data categories, retain failures with reasons, and mark the audit complete when no pages remain. Valid audits for active cards referencing the same PDF are reconciled without regressing successful pages. The original file stays attached, with no new UploadThing upload required. Conflicting or stale reviews require a Timeline reload. Successful saves update existing owner cache entries and reload the member profile, including its clinical trend data.
+
+| File | New or modified API routes, functions and UI |
+| --- | --- |
+| `src/app/api/members/[id]/records/[recordId]/file/route.ts` | New authenticated `GET`, `fetchSavedPdf`, `isUploadThingFileUrl` |
+| `src/app/api/members/[id]/records/[recordId]/retry-pages/route.ts` | New `POST`, `retryMissingPagesSchema`, `readStoredLabNotes`, `readStoredDiagnosticReport`, `mergeDiagnosticFindings` |
+| `src/app/api/lab-insights/extraction-meta.ts` | `mergeRetriedExtractionMeta` preserves page history and combines retry results |
+| `src/app/(app)/lab-insights/report-page-extraction.ts` | Shared `createReportPageBatches`, `extractReportPagesWithRetry`, `extractPreparedReportPages`, `buildExtractionMeta`, `aggregateReportPages` and related helpers moved from the upload page |
+| `src/app/(app)/lab-insights/page.tsx` | `readReportPages` uses the shared extraction helpers for upload and preview retries |
+| `src/app/(app)/lab-insights/render-report-pages.ts` | `prepareCombinedReportPages` supports an expected original PDF page count in addition to targeted page numbers |
+| `src/app/(app)/family/[memberId]/member-record-card.tsx` | `MemberRecordCard` validates the audit and displays the PDF-only, role-gated retry action |
+| `src/app/(app)/family/[memberId]/retry-missing-pages-dialog.tsx` | `RetryMissingPagesDialog`, `downloadSavedPdf`, `retryMissingPages`, `saveRecoveredPages`, editable review and audit progress |
+
+- Status: Version 0.1.0, typecheck passing, ready to deploy to Vercel. Inline smoke checks passed for nonconsecutive target-page batching, missing-only request retries, image fallback, partial and complete audit transitions, preservation of previously successful pages, and mocked save behavior for Viewer denial, existing lab/diagnostic merges, shared-file audit updates and stale-save rejection. No schema change, environment change, live Neon write or UploadThing deletion was performed. Live PDF streaming, Gemini extraction and browser/Neon integration remain pending.
+- Next steps: Push to GitHub/Vercel, then test **Refresh AI Analysis** and **Retry Missing Pages** on the live app. Verify OWNER/EDITOR/VIEWER eligibility, a saved partial PDF with mixed text/image pages, inspection and saving of recovered findings, page-audit completion, still-failing pages, and the absence of duplicate chart points.

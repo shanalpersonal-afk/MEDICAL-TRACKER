@@ -117,6 +117,7 @@ export async function prepareCombinedReportPages(
   onProgress: (pageNum: number, totalPages: number, completed: number, total: number) => void,
   onFailure: (pageNum: number, reason: RenderFailureReason) => void,
   pageNumbers?: number[],
+  expectedTotalPages?: number,
 ) {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -130,6 +131,9 @@ export async function prepareCombinedReportPages(
       }),
     ]);
     clearTimeout(openTimer);
+    if (expectedTotalPages !== undefined && document.numPages !== expectedTotalPages) {
+      throw new Error("The saved PDF page count has changed. Reload the Timeline before retrying.");
+    }
     const pages = pageNumbers ?? Array.from({ length: document.numPages }, (_, index) => index + 1);
     for (const [index, pageNum] of pages.entries()) {
       onProgress(pageNum, document.numPages, index, pages.length);
