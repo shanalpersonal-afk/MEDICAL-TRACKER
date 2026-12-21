@@ -25,12 +25,9 @@ import { useMembers } from "@/hooks/use-members";
 import { useAuthStore } from "@/stores/auth-store";
 import { PWAInstallBanner } from "@/components/pwa/install-button";
 import { useLocale } from "@/lib/i18n/use-locale";
-import { useWellness, computeStreak } from "@/hooks/use-wellness";
 import { useReminders } from "@/hooks/use-reminders";
-import { Droplet, Plus, Flame } from "lucide-react";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { AIQuotaBadge } from "@/components/common/ai-quota-badge";
-import { cn } from "@/lib/utils";
 
 // Specialized health tools — basic actions (Scan/Add/Symptoms/Reminders) live
 // in the quick actions row, and Settings/Feedback/Export live under /more.
@@ -51,7 +48,6 @@ export default function HomePage() {
   const { locale, t } = useLocale();
   const user = useAuthStore((s) => s.user);
   const { members } = useMembers();
-  const { todayEntry, recentEntries, goals, addWater } = useWellness();
   const { todayReminders } = useReminders();
   const [showTools, setShowTools] = useState(false);
   const [tipExpanded, setTipExpanded] = useState(true); // expanded by default — never truncate
@@ -188,15 +184,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Today hero — wellness ring + streak + CTA */}
-        <TodayCard
-          waterMl={todayEntry?.water_ml ?? 0}
-          waterTargetMl={goals?.water_target_ml ?? 2000}
-          streak={computeStreak(recentEntries)}
-          onAddWater={() => addWater(250)}
-        />
-
-        {/* Next medicine reminder — elevated card with clear CTA */}
+        {/* Keep the dashboard focused on family medical records and medicine reminders. */}
         <NextMedicineCard reminders={todayReminders} />
 
         {/* Health Tip — always expanded so it never truncates mid-word */}
@@ -212,9 +200,6 @@ export default function HomePage() {
             {t(tipKey)}
           </p>
         </button>
-
-
-        {/* Weekly Summary */}
 
         {/* All Features + ABHA — side by side */}
         <div className="grid grid-cols-2 gap-2">
@@ -373,120 +358,5 @@ function NextMedicineCard({
         Taken
       </span>
     </Link>
-  );
-}
-
-/**
- * Today hero card — the first thing users see after the header.
- * Shows a circular hydration progress ring, current check-in streak,
- * and a primary "Log water" action so the home screen never feels dead.
- */
-function TodayCard({
-  waterMl,
-  waterTargetMl,
-  streak,
-  onAddWater,
-}: {
-  waterMl: number;
-  waterTargetMl: number;
-  streak: number;
-  onAddWater: () => void;
-}) {
-  const pct = Math.min(100, Math.round((waterMl / waterTargetMl) * 100));
-  const circumference = 2 * Math.PI * 40;
-  const dash = (pct / 100) * circumference;
-  const waterL = (waterMl / 1000).toFixed(waterMl % 1000 === 0 ? 0 : 2).replace(/\.?0+$/, "");
-  const targetL = (waterTargetMl / 1000).toFixed(waterTargetMl % 1000 === 0 ? 0 : 1).replace(/\.?0+$/, "");
-  const subtitle = pct >= 100
-    ? "Target hit — great work"
-    : pct > 0
-    ? `${100 - pct}% to daily target`
-    : "Start with a glass of water";
-
-  return (
-    <div className="relative rounded-3xl bg-gradient-to-br from-primary/18 via-primary/10 to-transparent border border-primary/25 p-5 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-500">
-      {/* Soft decorative blob */}
-      <div className="pointer-events-none absolute -top-14 -right-14 h-40 w-40 rounded-full bg-primary/10 blur-3xl" />
-
-      <div className="relative flex items-center gap-4">
-        {/* Progress ring — 96px */}
-        <div className="relative h-24 w-24 shrink-0">
-          <svg className="absolute inset-0 -rotate-90" viewBox="0 0 96 96">
-            <circle
-              cx="48"
-              cy="48"
-              r="40"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="7"
-              className="text-muted/30"
-            />
-            <circle
-              cx="48"
-              cy="48"
-              r="40"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="7"
-              strokeLinecap="round"
-              strokeDasharray={`${dash} ${circumference}`}
-              className="text-primary transition-all duration-700 ease-out"
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <Droplet
-              className={cn(
-                "h-5 w-5 transition-colors -mb-0.5",
-                pct > 0 ? "text-primary fill-primary/30" : "text-muted-foreground"
-              )}
-            />
-            <span className={cn(
-              "font-mono text-[11px] font-bold tabular-nums",
-              pct > 0 ? "text-primary" : "text-muted-foreground"
-            )}>
-              {pct}%
-            </span>
-          </div>
-        </div>
-
-        {/* Copy + streak */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1.5">
-            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.12em]">
-              Today
-            </p>
-            {streak > 0 && (
-              <div className="flex items-center gap-1 bg-orange-500/10 px-2 py-0.5 rounded-full">
-                <Flame className="h-3 w-3 text-orange-500" />
-                <span className="font-mono text-[10px] font-extrabold text-orange-600 tabular-nums">
-                  {streak}
-                </span>
-              </div>
-            )}
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-mono text-2xl font-black tracking-tight tabular-nums">
-              {waterL}
-            </span>
-            <span className="text-sm font-bold text-muted-foreground">
-              / {targetL} L
-            </span>
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-            {subtitle}
-          </p>
-        </div>
-
-        {/* CTA */}
-        <button
-          type="button"
-          onClick={onAddWater}
-          className="h-14 w-14 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center shadow-lg shadow-primary/25 active:scale-90 hover:scale-105 transition-transform shrink-0"
-          aria-label="Add a glass of water"
-        >
-          <Plus className="h-6 w-6" strokeWidth={2.5} />
-        </button>
-      </div>
-    </div>
   );
 }

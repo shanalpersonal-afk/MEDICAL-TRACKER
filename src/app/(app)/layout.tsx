@@ -155,9 +155,11 @@ function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: s
 function AppTourController() {
   const { open, complete, skip } = useAppTour();
   if (!open) return null;
+  // Skip the tour stop for the retired Wellness tab.
+  const steps = APP_TOUR_STEPS.filter((step) => !step.selector?.includes("nav-wellness"));
   return (
     <AppTour
-      steps={APP_TOUR_STEPS}
+      steps={steps}
       onComplete={complete}
       onSkip={skip}
     />

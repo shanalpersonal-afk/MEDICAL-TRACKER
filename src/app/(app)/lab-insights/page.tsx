@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db/dexie";
 import {
@@ -165,6 +165,19 @@ const statusColors = {
 };
 
 export default function LabInsightsPage() {
+  return (
+    <Suspense fallback={<div className="flex justify-center p-12"><Loader2 className="h-6 w-6 animate-spin text-primary" aria-label="Loading Lab Insights" /></div>}>
+      <LabInsightsForRequestedMember />
+    </Suspense>
+  );
+}
+
+function LabInsightsForRequestedMember() {
+  const requestedMemberId = useSearchParams().get("memberId") ?? "";
+  return <LabInsightsForm key={requestedMemberId} requestedMemberId={requestedMemberId} />;
+}
+
+function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   const router = useRouter();
   const { locale, t } = useLocale();
   const { members } = useMembers();
@@ -175,7 +188,11 @@ export default function LabInsightsPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBlob, setImageBlob] = useState<File | null>(null);
   const [insights, setInsights] = useState<LabInsight | null>(null);
-  const [selectedMemberId, setSelectedMemberId] = useState("");
+  const [memberSelection, setSelectedMemberId] = useState<string | null>(null);
+  // Resolve the URL member when the family list loads, while allowing manual changes.
+  const preferredMemberId = members.find((member) => member.id === requestedMemberId)?.id ?? "";
+  const selectedMemberId = members.find((member) => member.id === memberSelection)?.id
+    ?? (memberSelection === null ? preferredMemberId || (members.length === 1 ? members[0].id : "") : "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [trendRefreshCount, setTrendRefreshCount] = useState(0);
@@ -618,7 +635,7 @@ export default function LabInsightsPage() {
     setHasMarkerEdits(false);
     setPendingRecord(null);
     setImageBlob(null);
-    setSelectedMemberId("");
+    setSelectedMemberId(null);
     setSaved(false);
     setSaving(false);
   };
@@ -741,6 +758,7 @@ export default function LabInsightsPage() {
                 <p className="text-sm text-muted-foreground text-center">
                   {t("lab.upload_desc")}
                 </p>
+                {selectedMemberId && <p className="mt-3 text-sm font-semibold text-primary">Uploading for {members.find((member) => member.id === selectedMemberId)?.name}</p>}
               </CardContent>
             </Card>
 
@@ -1060,7 +1078,7 @@ export default function LabInsightsPage() {
           </>
         )}
 
-        <TrendsAndAIInsights key={trendRefreshCount} members={members} preferredMemberId={trendMemberId} />
+        <TrendsAndAIInsights key={trendRefreshCount} members={members} preferredMemberId={trendMemberId || requestedMemberId} />
       </div>
     </div>
   );

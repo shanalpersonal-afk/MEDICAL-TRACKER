@@ -11,7 +11,7 @@ import {
   Search,
   Scan,
   FileText,
-  Brain,
+  Plus,
   ArrowUpRight,
   Trash2,
   Droplets,
@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { db } from "@/lib/db/dexie";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { cn } from "@/lib/utils";
+import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
 
 // Plain-language chip labels (R1 elder-friendly spec).
 const FILTER_PLAIN_LABELS: Record<RecordType, string> = {
@@ -198,8 +199,13 @@ export default function MemberDetailPage({
           </div>
         </div>
 
+        {/* Open lab upload with the current family member already selected. */}
+        <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="mt-5 flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-300 px-4 py-2.5 text-sm font-bold text-teal-950 transition-colors hover:bg-teal-200">
+          <Plus className="h-4 w-4" /> Upload Lab Report
+        </Link>
+
         {/* Quick row: Download + Share */}
-        <div className="flex gap-2 mt-5">
+        <div className="flex gap-2 mt-3">
           <button
             onClick={handleDownloadReport}
             className="flex-1 h-10 rounded-full bg-white/10 border border-white/10 flex items-center justify-center gap-2 text-[12px] font-bold active:scale-[0.97] transition-transform"
@@ -226,15 +232,18 @@ export default function MemberDetailPage({
       </div>
 
       <div className="px-4 pt-4 space-y-4">
-        {/* AI summary of latest record — R1 spec */}
+        {/* Show the saved clinical summary and prioritized biomarkers before records. */}
+        {!search && <MemberBiomarkerInsights key={memberId} memberId={memberId} />}
+
+        {/* Quick access to the most recent medical record. */}
         {latestRecord && !search && (
           <div className="rounded-2xl bg-[#ECE7F6]/50 border border-[#4A3B7A]/15 p-4">
             <div className="flex items-center gap-2 mb-1.5">
               <div className="h-6 w-6 rounded-lg bg-[#4A3B7A]/15 text-[#4A3B7A] flex items-center justify-center">
-                <Brain className="h-3 w-3" />
+                <FileText className="h-3 w-3" />
               </div>
               <span className="font-mono text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-[#4A3B7A]">
-                AI Summary · Latest
+                Latest record
               </span>
             </div>
             <p className="text-[13px] font-medium text-foreground/85 leading-relaxed">

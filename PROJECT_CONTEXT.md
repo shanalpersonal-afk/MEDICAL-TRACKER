@@ -4,7 +4,7 @@
 
 - Version 0.1.0 (forked MediFamily baseline).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete: structured biomarker storage, review, longitudinal charts and cached AI correlation summaries are implemented, and the daily mood check-in prompt has been removed from the dashboard. Prisma Client generated and typecheck passing. Ready for `npx prisma db push`, local testing and Vercel deployment.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights now appears directly on each member profile, with prioritized biomarkers, cached clinical summaries and member-specific lab uploads. Prisma Client generated, UI decluttered and typecheck passing. Ready for local testing and Vercel deployment with the previously documented additive schema applied. Next feature is Milestone 3, Prescription-to-Medicines Long-Term vs. Short-Term.
 
 ## Technology
 
@@ -192,3 +192,39 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 - Modified `src/app/(app)/home/page.tsx` (`HomePage`), removing the popup and its unused imports. The protected app layout, Google OAuth flow, family pages, Lab Trends UI and Prisma schema were left intact.
 - Status: Version 0.1.0, Milestones 1 and 2 complete. `npm run typecheck` passed. Live browser and Neon integration testing are pending.
 - Next steps: Run `npx prisma db push` to apply the additive schema to Neon, test both milestones locally (including Google login and direct access to family profiles and Lab Insights), then deploy to Vercel.
+
+## Wellness UI removal (version 0.1.0)
+
+- Removed the Wellness navigation tab, dashboard hydration progress card, daily water logging, check-in streak, workout screens, goals and gym routines. The shared app tour skips the retired Wellness tab. The member profile and its shared family components had no Wellness widgets to remove.
+- Existing Wellness routes redirect to `/family`. The Prisma schema, stored data, Google OAuth code and Lab Insights code were preserved.
+
+| Modified file | Change |
+| --- | --- |
+| `src/components/layout/bottom-nav.tsx` | Removed the Wellness navigation item and unused icon import |
+| `src/app/(app)/layout.tsx` | Skip the Wellness navigation stop in the app tour |
+| `src/app/(app)/home/page.tsx` | Removed the hydration and streak widget, Wellness hook and unused imports |
+| `src/app/(app)/wellness/page.tsx` | Redirect to `/family` |
+| `src/app/(app)/wellness/goals/page.tsx` | Redirect to `/family` |
+| `src/app/(app)/wellness/workout/add/page.tsx` | Redirect to `/family` |
+| `src/app/(app)/wellness/gym/page.tsx` | Redirect to `/family` |
+| `src/app/(app)/wellness/gym/routine/new/page.tsx` | Redirect to `/family` |
+| `src/app/(app)/wellness/gym/session/[sessionId]/page.tsx` | Redirect to `/family` |
+
+- Status: Version 0.1.0, UI decluttered and `npm run typecheck` passed on the first attempt. Browser interaction and live OAuth, Neon and Lab Insights integration testing remain pending.
+- Next steps: Build Smart Triage Insights directly on the Member Profile.
+
+## Smart Triage Insights on Member Profile (version 0.1.0)
+
+- Added deterministic biomarker triage with Needs Attention, Degraded, Improved and Stable buckets. Latest out-of-range or high/low/critical readings take priority. Normal numeric readings are compared against the latest reference limits using the previous distinct report date and matching recorded units. A change greater than 5% toward a boundary is classified as degraded and toward the midpoint (or away from a one-sided limit) as improved. Returning into range is an improvement. Single normal readings remain stable. Unknown reference status stays neutral and appears in a separate expandable list to avoid implying normality. Text, missing units, zero baselines and incompatible units are handled without misleading percentage calculations.
+- The member profile now starts with an AI Clinical Summary using the existing cached trends endpoint, an explicit analysis/refresh button and collapsible Questions for Doctor. Priority cards display value, status, previous-report delta, compatible numeric sparklines and expandable interactive trend charts. Normal markers are collapsed by default and searchable. An empty history offers an Upload First Lab Report link. The existing member records, comparisons and health insights remain available.
+- The profile header links to `/lab-insights?memberId=<id>`. Lab Insights resolves the requested ID against the available family members, displays the selected member during upload, pre-selects it during review and retains the link preference when analyzing another report. The user can still change the member before saving.
+
+| File | New or modified functions |
+| --- | --- |
+| `src/lib/lab/trends.ts` | `classifyMemberBiomarkers`, `getBiomarkerReadingStatus`, `distanceTowardReferenceBoundary`, `ClassifiedBiomarker`, `BiomarkerPriority` |
+| `src/app/(app)/lab-insights/trends-and-ai-insights.tsx` | `MemberBiomarkerInsights`, `ClinicalSummaryCard`, `BiomarkerPrioritySection`, `BiomarkerPriorityCard`, `BiomarkerSparkline`, `formatBiomarkerDelta`, `NormalBiomarkersSection`, updated `TrendsAndAIInsights`; reused `BiomarkerTrendChart` and existing loading/AI analysis functions |
+| `src/app/(app)/family/[memberId]/page.tsx` | `MemberDetailPage` embeds the insights hub and member-specific upload CTA |
+| `src/app/(app)/lab-insights/page.tsx` | `LabInsightsPage`, `LabInsightsForRequestedMember`, `LabInsightsForm`, updated `resetAll` and member selection |
+
+- Status: Version 0.1.0, `npm run typecheck` passed on the first attempt. Deterministic triage smoke checks passed for empty and single histories, abnormal priority, meaningful change, the 5% boundary, recovery, incompatible units, zero baselines and same-date results. Ready for local testing and Vercel deployment. Live browser, Neon and Gemini integration testing remains pending. Existing trends API, Prisma schema and saved reports were preserved. The triage categories use reference-based heuristics and require clinical interpretation.
+- Next steps: Test locally or push to GitHub/Vercel, including member-specific uploads, the empty state, mixed-unit charts, cached summary refresh and normal marker search. Then build Milestone 3: Prescription-to-Medicines Long-Term vs. Short-Term.

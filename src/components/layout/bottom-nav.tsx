@@ -2,17 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Users, MoreHorizontal, ScanLine, Activity, Building2, ListChecks } from "lucide-react";
+import { Home, Users, MoreHorizontal, ScanLine, Building2, ListChecks } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLocale } from "@/lib/i18n/use-locale";
 import { useSettingsStore } from "@/stores/settings-store";
 
-// Family workspace nav (default) — Home / Family / Scan / Wellness / More
+// Keep family navigation focused on medical records and health tools.
 const familyNav = [
   { href: "/home", labelKey: "nav.home", label: "Home", icon: Home, tourKey: "nav-home" },
   { href: "/family", labelKey: "nav.family", label: "Family", icon: Users, tourKey: "nav-family" },
   { href: "/scan", labelKey: "nav.scan", label: "Scan", icon: ScanLine, isFab: true, tourKey: "nav-scan" },
-  { href: "/wellness", labelKey: "nav.wellness", label: "Wellness", icon: Activity, tourKey: "nav-wellness" },
   { href: "/more", labelKey: "nav.more", label: "More", icon: MoreHorizontal, tourKey: "nav-more" },
 ];
 
