@@ -3,18 +3,12 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import {
   Activity,
   Pill,
   TestTube,
   Stethoscope,
   AlertTriangle,
-  X,
-  Smile,
-  Meh,
-  Frown,
-  AlertCircle,
   Shield,
   Calendar,
   Clock,
@@ -24,14 +18,11 @@ import {
   LayoutGrid,
   ChevronDown,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { GlobalSearch } from "@/components/home/global-search";
 import { NotificationCenter } from "@/components/home/notification-center";
 import { useMembers } from "@/hooks/use-members";
 import { useAuthStore } from "@/stores/auth-store";
-import { APP_NAME } from "@/constants/config";
 import { PWAInstallBanner } from "@/components/pwa/install-button";
 import { useLocale } from "@/lib/i18n/use-locale";
 import { useWellness, computeStreak } from "@/hooks/use-wellness";
@@ -40,15 +31,6 @@ import { Droplet, Plus, Flame } from "lucide-react";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { AIQuotaBadge } from "@/components/common/ai-quota-badge";
 import { cn } from "@/lib/utils";
-
-const moodOptionDefs = [
-  { value: "great", icon: Smile, labelKey: "mood.great", color: "text-green-500", bg: "bg-green-500/20" },
-  { value: "good", icon: Smile, labelKey: "mood.good", color: "text-emerald-500", bg: "bg-emerald-500/20" },
-  { value: "okay", icon: Meh, labelKey: "mood.okay", color: "text-yellow-500", bg: "bg-yellow-500/20" },
-  { value: "bad", icon: Frown, labelKey: "mood.bad", color: "text-orange-500", bg: "bg-orange-500/20" },
-  { value: "terrible", icon: AlertCircle, labelKey: "mood.terrible", color: "text-red-500", bg: "bg-red-500/20" },
-];
-
 
 // Specialized health tools — basic actions (Scan/Add/Symptoms/Reminders) live
 // in the quick actions row, and Settings/Feedback/Export live under /more.
@@ -66,13 +48,11 @@ const shortcutDefs = [
 const tipKeys = ["tip.1", "tip.2", "tip.3", "tip.4", "tip.5", "tip.6", "tip.7", "tip.8", "tip.9", "tip.10"];
 
 export default function HomePage() {
-  const router = useRouter();
   const { locale, t } = useLocale();
   const user = useAuthStore((s) => s.user);
   const { members } = useMembers();
   const { todayEntry, recentEntries, goals, addWater } = useWellness();
   const { todayReminders } = useReminders();
-  const [showFeeling, setShowFeeling] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [tipExpanded, setTipExpanded] = useState(true); // expanded by default — never truncate
   const [appointments, setAppointments] = useState<Array<{ date: string; time: string; doctor_name: string; purpose: string }>>([]);
@@ -110,46 +90,7 @@ export default function HomePage() {
     }
   }, [user]);
 
-  // Show "Feeling Today" popup once per day
-  useEffect(() => {
-    const today = new Date().toISOString().split("T")[0];
-    const lastShown = localStorage.getItem("medifamily_feeling_shown");
-    if (lastShown !== today) {
-      const timer = setTimeout(() => setShowFeeling(true), 1500);
-      return () => clearTimeout(timer);
-    }
-  }, []);
-
-  const handleFeelingSelect = (mood: string) => {
-    const today = new Date().toISOString().split("T")[0];
-    localStorage.setItem("medifamily_feeling_shown", today);
-    const userId = user?.id || "anon";
-    const key = `medifamily_symptoms_${userId}`;
-    let existing: Array<{ date: string }> = [];
-    try { existing = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* corrupted data */ }
-    const entry = {
-      id: Date.now().toString(),
-      date: today,
-      mood,
-      symptoms: [],
-      notes: "",
-      timestamp: Date.now(),
-    };
-    const updated = [entry, ...existing.filter((e: { date: string }) => e.date !== today)];
-    localStorage.setItem(key, JSON.stringify(updated));
-    setShowFeeling(false);
-    if (mood === "bad" || mood === "terrible") {
-      router.push("/symptom-tracker");
-    }
-  };
-
-  const dismissFeeling = () => {
-    const today = new Date().toISOString().split("T")[0];
-    localStorage.setItem("medifamily_feeling_shown", today);
-    setShowFeeling(false);
-  };
-
-
+  // Open the dashboard directly so family profiles and health tools are accessible immediately.
   return (
     <div className="space-y-6">
       <PWAInstallBanner />
@@ -359,41 +300,6 @@ export default function HomePage() {
 
       </div>
 
-      {/* === FEELING TODAY POPUP === */}
-      {showFeeling && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
-          <div className="absolute inset-0 bg-black/40" onClick={dismissFeeling} />
-          <div className="relative bg-background rounded-t-2xl sm:rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl animate-in slide-in-from-bottom duration-300">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-lg">{t("home.how_feeling")}</h3>
-              <button onClick={dismissFeeling} className="text-muted-foreground">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex justify-between">
-              {moodOptionDefs.map((mood) => {
-                const Icon = mood.icon;
-                return (
-                  <button
-                    key={mood.value}
-                    onClick={() => handleFeelingSelect(mood.value)}
-                    className={`flex flex-col items-center gap-1.5 p-3 rounded-xl hover:${mood.bg} transition-all active:scale-95`}
-                  >
-                    <Icon className={`h-9 w-9 ${mood.color}`} />
-                    <span className="text-[11px] font-medium">{t(mood.labelKey)}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              onClick={dismissFeeling}
-              className="text-xs text-muted-foreground text-center w-full"
-            >
-              {t("home.skip_today")}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

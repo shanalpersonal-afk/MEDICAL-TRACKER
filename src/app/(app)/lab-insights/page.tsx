@@ -45,6 +45,7 @@ import {
   type ReviewedBiomarker,
 } from "@/lib/lab/review";
 import { toast } from "sonner";
+import { TrendsAndAIInsights } from "./trends-and-ai-insights";
 
 /**
  * Extract vitals (BP, sugar, temperature, SpO2) from lab markers
@@ -177,6 +178,8 @@ export default function LabInsightsPage() {
   const [selectedMemberId, setSelectedMemberId] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [trendRefreshCount, setTrendRefreshCount] = useState(0);
+  const [trendMemberId, setTrendMemberId] = useState("");
   // Review the extracted values before saving them to the member's records.
   const [review, setReview] = useState<{ reportDate: string; labName: string; markers: ReviewedBiomarker[] } | null>(null);
   const [hasMarkerEdits, setHasMarkerEdits] = useState(false);
@@ -692,6 +695,8 @@ export default function LabInsightsPage() {
       }
       const vitalsMessage = savedVitals.length ? ` + ${savedVitals.join(", ")} added to Vitals` : "";
       setSaved(true);
+      setTrendMemberId(selectedMemberId);
+      setTrendRefreshCount((count) => count + 1);
       toast.success(`Lab report and biomarkers saved for ${memberName}${vitalsMessage}`, {
         action: { label: "View", onClick: () => router.push(`/records/${recordId}`) },
       });
@@ -1054,6 +1059,8 @@ export default function LabInsightsPage() {
             </p>
           </>
         )}
+
+        <TrendsAndAIInsights key={trendRefreshCount} members={members} preferredMemberId={trendMemberId} />
       </div>
     </div>
   );

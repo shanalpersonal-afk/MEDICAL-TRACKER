@@ -36,6 +36,7 @@ import {
   calculateBMI,
 } from "@/hooks/use-health-metrics";
 import type { MetricType } from "@/lib/db/schema";
+import { TrendsAndAIInsights } from "@/app/(app)/lab-insights/trends-and-ai-insights";
 
 const METRIC_ICONS: Record<MetricType, React.ElementType> = {
   bp: Heart,
@@ -161,6 +162,7 @@ export default function InsightsPage({
       />
 
       <div className="p-4 space-y-4">
+        {member && <TrendsAndAIInsights members={[member]} preferredMemberId={memberId} />}
         {/* Metric Type Selector */}
         <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
           {(Object.keys(METRIC_CONFIG) as MetricType[]).map((type) => {

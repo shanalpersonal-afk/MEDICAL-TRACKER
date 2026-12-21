@@ -4,11 +4,11 @@
 
 - Version 0.1.0 (forked MediFamily baseline).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Structured biomarker storage and review are implemented, Prisma Client generated, and typecheck passing. Ready for `npx prisma db push` and local testing.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete: structured biomarker storage, review, longitudinal charts and cached AI correlation summaries are implemented, and the daily mood check-in prompt has been removed from the dashboard. Prisma Client generated and typecheck passing. Ready for `npx prisma db push`, local testing and Vercel deployment.
 
 ## Technology
 
-Next.js 16.1.7, React 19.2.3, TypeScript, Prisma 6.19.2, PostgreSQL (Neon), and Auth.js (`next-auth` 5.0.0-beta.32). Auth.js uses JWT sessions and the existing Prisma User table. Google Gemini supports AI, Tesseract.js supports OCR, and pdfjs-dist supports PDF processing. No charting library is listed in package.json.
+Next.js 16.1.7, React 19.2.3, TypeScript, Prisma 6.19.2, PostgreSQL (Neon), and Auth.js (`next-auth` 5.0.0-beta.32). Auth.js uses JWT sessions and the existing Prisma User table. Google Gemini supports AI, Tesseract.js supports OCR, pdfjs-dist supports PDF processing, and Recharts 3.11.3 supports biomarker trend charts.
 
 Dexie handles browser storage, Zustand handles app state, Zod validates data, and jsPDF creates PDFs. The Supabase packages `@supabase/ssr` and `@supabase/supabase-js` remain listed as legacy dependencies pending cleanup.
 
@@ -26,13 +26,13 @@ Google OAuth must have `http://localhost:3000/api/auth/callback/google` as an au
 
 - Authentication: `src/app/(auth)/login`, `onboarding`, `verify`, and `src/app/api/auth/[...nextauth]/route.ts`.
 - Family profiles: `src/app/(app)/family` includes member details, editing, insights, emergency information, and sharing.
-- Lab insights: `src/app/(app)/lab-insights/page.tsx`, `src/app/api/lab-insights/route.ts` (extraction, summary and comparison), and `src/app/api/lab-insights/save/route.ts` (reviewed report and biomarker persistence).
+- Lab insights: `src/app/(app)/lab-insights/page.tsx`, `src/app/api/lab-insights/route.ts` (extraction, summary and comparison), `src/app/api/lab-insights/save/route.ts` (reviewed report and biomarker persistence), and `src/app/api/lab-insights/trends/route.ts` (saved biomarker trends and cached AI correlations).
 - Lab extraction: `src/app/api/extract/route.ts`, `src/lib/ocr/tesseract.ts`, `src/lib/lab/normalize.ts`, `src/lib/ai/extract-prescription.ts`, and `src/lib/pdf/extract-pages.ts`.
 - Other API groups include family, members, AI doctor, medicine info, and sharing.
 
 ## Database
 
-`prisma/schema.prisma` defines User, Family, FamilyMember, Member, HealthRecord, BiomarkerReading, Medicine, Reminder, ReminderLog, ShareLink, ShareAccessLog, HealthMetric, Feedback, ActiveRule, RuleCandidate, UserOverride, ApiUsage, Incident, and CareHomeShare. The shared Prisma client is in `src/lib/db/prisma.ts`.
+`prisma/schema.prisma` defines User, Family, FamilyMember, Member, HealthRecord, BiomarkerReading, TrendInsight, Medicine, Reminder, ReminderLog, ShareLink, ShareAccessLog, HealthMetric, Feedback, ActiveRule, RuleCandidate, UserOverride, ApiUsage, Incident, and CareHomeShare. The shared Prisma client is in `src/lib/db/prisma.ts`.
 
 On Google sign-in, an existing User is matched using a verified Gmail or Google Workspace email. The original User ID is preserved, including its family and member relationships in the connected database. New users are created in the existing User table. There are no schema changes, so this auth migration does not require `npx prisma generate` or `npx prisma db push`. If Neon has an empty database, the existing schema must first be provisioned (for example, with `npx prisma db push`).
 
@@ -167,3 +167,28 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: `npm run typecheck` passed. Changes are backward-compatible with existing members and lab reports. Prisma already stores `Member.relation` as a string, so no database schema change, `npx prisma generate` or `npx prisma db push` is needed for this update. No Neon data was modified. Live member creation and quota testing remain pending.
 - Next steps: test new relationship selections and the 20-member quota, push to GitHub for Vercel auto-deploy, then build Step 4C: Trend Charts & AI Correlation.
+
+## Longitudinal biomarker trends and AI correlations (Step 4C, version 0.1.0)
+
+- Added Recharts biomarker trend charts and a cached Gemini AI correlation API and UI. Lab Insights includes family member and biomarker selectors, and each member's Health Insights page includes the same trend panel. The chart shows chronological numeric results, printed names, dates, laboratories, units and the latest plotted reading's reference bounds. Results with different units are displayed separately. Textual results are listed below the chart, and empty or single-date histories have helpful messages.
+- Added the `TrendInsight` model with a one-to-one member relation, JSON summary, `readingCount`, `historyHash`, and `updatedAt`. The API verifies active member ownership using the Auth.js session. It groups saved readings by canonical name in report-date order. Gemini receives structured history only, and its validated summary includes improved, worsened and stable biomarkers, possible cross-parameter patterns, limitations and 3–5 questions for a doctor. Cached analysis is reused while history matches and marked stale after a changed report or new readings. Explicit refresh generates a new summary, with existing AI quota checks.
+
+| File | New or modified models, routes and functions |
+| --- | --- |
+| `package.json` | Recharts dependency (`^3.11.3`), npm lockfile updated by installation |
+| `prisma/schema.prisma` | Additive `TrendInsight` model and `Member.trend_insight` relation |
+| `src/app/api/lab-insights/trends/route.ts` | `GET`, `POST`, `loadOwnedMemberTrendHistory`, `hashReadingHistory`, `buildMemberTrendResponse` |
+| `src/lib/lab/trends.ts` | `trendSummarySchema`, `MemberTrendData`, `SavedBiomarkerReading`, `isReadingOutsideReferenceRange` |
+| `src/app/(app)/lab-insights/trends-and-ai-insights.tsx` | `TrendsAndAIInsights`, `MemberTrendHistory`, `loadMemberTrends`, `reloadMemberTrends`, `analyzeMemberTrends`, `BiomarkerTrendChart`, `BiomarkerChartTooltip`, `formatReadingValue` |
+| `src/app/(app)/lab-insights/page.tsx` | `LabInsightsPage`, `saveReviewedReport` refreshes trends for the saved member |
+| `src/app/(app)/family/[memberId]/insights/page.tsx` | `InsightsPage` displays the member's trend panel |
+
+- Status: Version 0.1.0 is ready for `npx prisma db push` and local/Vercel testing. `npm install recharts` succeeded on the second attempt after an initial sandbox DNS failure. `npx prisma generate` and `npm run typecheck` both passed. npm reported 63 dependency vulnerabilities; live Neon, Gemini and browser tests have yet to be performed. No remote database schema or existing data was changed.
+- Next steps: Run `npx prisma db push`, test Milestone 1 locally and on Vercel (including multiple lab reports, mixed units, member authorization, AI cache and refresh), then run Milestone 2 UI declutter.
+
+## Dashboard UI declutter (Milestone 2, version 0.1.0)
+
+- Removed the daily "How are you feeling?" mood and symptom check-in from the post-login home dashboard. Removed the timed popup, mood choices, dismissal state, local-storage writes and mood-triggered redirect to Symptom Tracker. Users can access family member profiles and Lab Insights immediately after the dashboard loads. Existing symptom records are preserved.
+- Modified `src/app/(app)/home/page.tsx` (`HomePage`), removing the popup and its unused imports. The protected app layout, Google OAuth flow, family pages, Lab Trends UI and Prisma schema were left intact.
+- Status: Version 0.1.0, Milestones 1 and 2 complete. `npm run typecheck` passed. Live browser and Neon integration testing are pending.
+- Next steps: Run `npx prisma db push` to apply the additive schema to Neon, test both milestones locally (including Google login and direct access to family profiles and Lab Insights), then deploy to Vercel.

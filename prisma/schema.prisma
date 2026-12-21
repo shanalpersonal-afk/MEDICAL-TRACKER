@@ -86,6 +86,7 @@ model Member {
   share_links    ShareLink[]
   health_metrics HealthMetric[]
   biomarker_readings BiomarkerReading[]
+  trend_insight TrendInsight?
   incidents Incident[]
   care_home_shares CareHomeShare[]
 
@@ -141,6 +142,18 @@ model BiomarkerReading {
   @@index([memberId, canonicalName, reportDate])
   @@index([healthRecordId])
   @@map("biomarker_readings")
+}
+
+model TrendInsight {
+  memberId     String   @id
+  summary      Json
+  readingCount Int
+  historyHash  String
+  updatedAt    DateTime @updatedAt
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@map("trend_insights")
 }
 
 model Medicine {
