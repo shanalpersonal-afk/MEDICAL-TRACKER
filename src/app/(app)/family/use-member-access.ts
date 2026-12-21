@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { HealthRecord, Member, Medicine } from "@/lib/db/schema";
+import type { ExtractionMeta } from "@/app/api/lab-insights/extraction-meta";
 import type { MemberAccessRole } from "@/lib/auth/member-access";
 
 export type AccessibleMember = Member & {
@@ -17,6 +18,7 @@ export type MemberHealthRecord = HealthRecord & {
   fileKey?: string | null;
   fileName?: string | null;
   fileMimeType?: string | null;
+  extractionMeta?: ExtractionMeta | null;
 };
 
 // Keep shared profiles in memory so a revoked grant is checked again when opened.
@@ -77,6 +79,21 @@ export function useAccessibleMember(memberId: string) {
         const response = await fetch(`/api/members/${encodeURIComponent(memberId)}`, { cache: "no-store", signal: controller.signal });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Couldn't load profile.");
+        // Fetch audit metadata through a member-authorized Lab Insights route.
+        // Match the original file key so concurrent replacements cannot show stale audit results.
+        try {
+          const auditResponse = await fetch(`/api/lab-insights/extraction-meta?memberId=${encodeURIComponent(memberId)}`, { cache: "no-store", signal: controller.signal });
+          if (auditResponse.ok) {
+            const audit: { id: string; fileKey: string | null; extractionMeta: ExtractionMeta }[] = await auditResponse.json();
+            const byId = new Map(audit.map((item) => [item.id, item]));
+            result.records = (result.records as MemberHealthRecord[]).map((record) => {
+              const item = byId.get(record.id);
+              return item && item.fileKey === record.fileKey ? { ...record, extractionMeta: item.extractionMeta } : record;
+            });
+          }
+        } catch (error) {
+          if (!controller.signal.aborted) console.warn("Couldn't load report extraction metadata:", error);
+        }
         if (!controller.signal.aborted && currentRequest === requestNumber) {
           setData(result);
           setError("");

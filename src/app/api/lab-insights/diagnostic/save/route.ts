@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
@@ -38,6 +39,9 @@ export async function POST(request: NextRequest) {
       }
 
       const saved = await upsertDiagnosticReportForDate(tx, memberId, healthRecordId, report, fileFields, mode);
+      if (saved.action === "updated" && saved.replacedFileKey) {
+        await tx.healthRecord.update({ where: { id: saved.id }, data: { extractionMeta: Prisma.DbNull } });
+      }
       return { status: 200 as const, saved };
     }, { isolationLevel: "Serializable" });
     if (result.status !== 200) return NextResponse.json({ error: result.error }, { status: result.status });

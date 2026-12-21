@@ -134,6 +134,7 @@ model HealthRecord {
   fileKey        String?
   fileName       String?
   fileMimeType   String?
+  extractionMeta Json?
   raw_ocr_text   String?
   ai_extracted   Json?
   tags           String[] @default([])

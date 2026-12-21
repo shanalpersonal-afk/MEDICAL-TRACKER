@@ -42,6 +42,12 @@ function getApiKeys(): string[] {
   return keys;
 }
 
+export class GeminiRequestError extends Error {
+  constructor(message: string, public readonly status: number, public readonly retryAfter?: string) {
+    super(message);
+  }
+}
+
 interface GeminiPart {
   text?: string;
   inlineData?: { mimeType: string; data: string };
@@ -112,6 +118,7 @@ export async function callGemini(
   const errors: string[] = [];
   const startTime = Date.now();
   const invalidKeys = new Set<number>();
+  let retryAfter: string | undefined;
 
   for (let k = 0; k < apiKeys.length; k++) {
     const keyIndex = (startKeyIndex + k) % apiKeys.length;
@@ -187,6 +194,13 @@ export async function callGemini(
         // Only after all models fail on this key do we move to the next key.
         if (status === 429) {
           errors.push(`K${keyIndex + 1}/${model}: 429 rate-limit`);
+          const headerDelay = response.headers.get("Retry-After");
+          const rateLimit = await response.json().catch(() => null);
+          const retryInfo = Array.isArray(rateLimit?.error?.details)
+            ? rateLimit.error.details.find((detail: { retryDelay?: string }) => typeof detail?.retryDelay === "string")
+            : undefined;
+          const delay = retryInfo?.retryDelay?.match(/^(\d+(?:\.\d+)?)s$/);
+          retryAfter = headerDelay ?? (delay ? String(Math.ceil(Number(delay[1]))) : retryAfter);
           continue; // try next model on same key
         }
 
@@ -228,7 +242,9 @@ export async function callGemini(
       : "AI service is unavailable. Please try again.";
 
   console.error(`[Gemini] ${errorSummary}`);
-  throw new Error(userMessage);
+  // Preserve the upstream rate-limit status so the page batch can back off.
+  const status = errors.some((e) => e.includes("429 rate-limit")) ? 429 : 502;
+  throw new GeminiRequestError(userMessage, status, retryAfter);
 }
 
 export function parseJsonResponse(text: string): Record<string, unknown> {

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
+import { extractionMetaSchema } from "../extraction-meta";
 import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
@@ -22,10 +24,11 @@ const saveCombinedReportSchema = z.object({
   })).default([]),
   attachment: uploadedMedicalFileSchema.optional(),
   mode: duplicateModeSchema,
-}).refine(({ report, diagnosticSections, healthRecordId, attachment }) => {
+  extractionMeta: extractionMetaSchema.optional(),
+}).refine(({ report, diagnosticSections, healthRecordId, attachment, extractionMeta }) => {
   const ids = [...(report ? [healthRecordId] : []), ...diagnosticSections.map((section) => section.healthRecordId)];
-  return (!report || report.markers.length > 0) && ids.length > 0 && ids[0] === healthRecordId && new Set(ids).size === ids.length
-    && (!diagnosticSections.length || !!attachment);
+  return (!report || report.markers.length > 0) && (ids.length ? ids[0] === healthRecordId && new Set(ids).size === ids.length : !!attachment && !!extractionMeta)
+    && (!(diagnosticSections.length || extractionMeta) || !!attachment);
 });
 
 export async function POST(request: NextRequest) {
@@ -38,7 +41,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Check the reviewed dates, biomarker values and diagnostic findings." }, { status: 400 });
     }
 
-    const { memberId, healthRecordId, report, diagnosticSections, attachment, mode } = parsed.data;
+    const { memberId, healthRecordId, report, diagnosticSections, attachment, mode, extractionMeta } = parsed.data;
     const result = await prisma.$transaction(async (tx) => {
       if (!canWriteMember(await getMemberAccessRole(authUser.userId, authUser.email, memberId, tx))) {
         return { status: 403 as const, error: "Forbidden" };
@@ -51,8 +54,14 @@ export async function POST(request: NextRequest) {
       if (attachment && !fileFields) return { status: 400 as const, error: "Invalid original file receipt." };
 
       const recordIds = [...(report ? [healthRecordId] : []), ...diagnosticSections.map((section) => section.healthRecordId)];
+      if (!recordIds.length) recordIds.push(healthRecordId);
       const existingRecords = await tx.healthRecord.findMany({ where: { id: { in: recordIds } } });
+      const attachmentOnlyRecord = existingRecords.find((existing) => existing.id === healthRecordId && existing.tags.includes("medical_report_attachment"));
       for (const existing of existingRecords) {
+        if (existing === attachmentOnlyRecord) {
+          if (extractionMeta && fileFields && existing.member_id === memberId && !existing.is_deleted && existing.fileKey === fileFields.fileKey) continue;
+          return { status: 409 as const, error: "A record ID is already in use or has been deleted." };
+        }
         const isLab = !!report && existing.id === healthRecordId;
         const expectedDate = isLab ? report.reportDate : diagnosticSections.find((section) => section.healthRecordId === existing.id)?.report.reportDate;
         const expectedType = diagnosticSections.find((section) => section.healthRecordId === existing.id)?.report.reportType;
@@ -74,6 +83,11 @@ export async function POST(request: NextRequest) {
       let previouslySaved = false;
       let addedCanonicalNames: string[] = [];
       let labRecord = null;
+      let originalAttached = false;
+      // A stable attachment-only record also makes repeated save requests safe.
+      if (attachmentOnlyRecord) {
+        return { status: 200 as const, count, previouslySaved, recordIds: [attachmentOnlyRecord.id], labRecord, summary: { ...summary, skippedCount: (report?.markers.length ?? 0) + diagnosticSections.length }, addedCanonicalNames, replacedFileKeys };
+      }
       if (report) {
         const markers = uniqueReviewedBiomarkers(report);
         const { biomarkers } = await findSameDayDuplicates(tx, {
@@ -86,18 +100,22 @@ export async function POST(request: NextRequest) {
         previouslySaved = biomarkers.size > 0;
 
         // Keep prior source reports for their original files and any readings not in this upload.
-        // A fully skipped lab upload does not create an empty report record.
+        // A fully skipped lab section does not create an empty lab record.
         if (markersToSave.length) {
-          const fields = { ...buildReviewedLabRecord({ ...report, markers }), ...fileFields };
+          const fields = { ...buildReviewedLabRecord({ ...report, markers }), ...fileFields, ...(extractionMeta ? { extractionMeta } : {}) };
           labRecord = await tx.healthRecord.upsert({
             where: { id: healthRecordId, member_id: memberId, type: "lab_report", is_deleted: false },
             create: { id: healthRecordId, member_id: memberId, ...fields },
             update: fields,
           });
           savedRecordIds.push(labRecord.id);
+          originalAttached = !!fileFields;
         } else {
           labRecord = existingRecords.find((record) => record.id === healthRecordId) ?? null;
-          if (labRecord) savedRecordIds.push(labRecord.id);
+          if (labRecord) {
+            savedRecordIds.push(labRecord.id);
+            originalAttached = !!fileFields && labRecord.fileKey === fileFields.fileKey;
+          }
         }
         const saved = await upsertBiomarkerReadingsForDate(tx, report, memberId, healthRecordId, mode, biomarkers);
         summary.addedCount += saved.addedCount;
@@ -127,9 +145,34 @@ export async function POST(request: NextRequest) {
         const saved = await upsertDiagnosticReportForDate(tx, memberId, section.healthRecordId, section.report, fileFields ?? undefined, mode);
         savedRecordIds.push(saved.id);
         replacedFileKeys.push(saved.replacedFileKey);
+        // Audit metadata follows the newly stored original. Skipped duplicates retain their own audit.
+        if (saved.action !== "skipped") {
+          originalAttached = originalAttached || !!fileFields;
+          if (extractionMeta || saved.replacedFileKey) {
+            await tx.healthRecord.update({ where: { id: saved.id }, data: { extractionMeta: extractionMeta ?? Prisma.DbNull } });
+          }
+        } else if (fileFields) {
+          const existing = await tx.healthRecord.findUnique({ where: { id: saved.id }, select: { fileKey: true } });
+          originalAttached = originalAttached || existing?.fileKey === fileFields.fileKey;
+        }
         if (saved.action === "added") summary.addedCount++;
         else if (saved.action === "updated") summary.updatedCount++;
         else summary.skippedCount++;
+      }
+      // Keep the original even when every page failed or all partial findings were skipped.
+      if (fileFields && extractionMeta && !originalAttached && (!report && !diagnosticSections.length || extractionMeta.status === "partial")) {
+        const original = await tx.healthRecord.create({
+          data: {
+            id: healthRecordId,
+            member_id: memberId,
+            type: "other",
+            title: fileFields.fileName || "Medical report attachment",
+            tags: ["medical_report_attachment"],
+            ...fileFields,
+            extractionMeta,
+          },
+        });
+        savedRecordIds.unshift(original.id);
       }
       return { status: 200 as const, count, previouslySaved, recordIds: savedRecordIds, labRecord, summary, addedCanonicalNames, replacedFileKeys };
     }, { isolationLevel: "Serializable", timeout: 30_000 });
