@@ -12,20 +12,36 @@
  */
 
 const MARKER_ALIASES: Record<string, string[]> = {
+  rheumatoid_factor: ["rheumatoid factor", "rf"],
+  ana: ["ana", "ana titre", "antinuclear antibody"],
+  esr: ["esr", "erythrocyte sedimentation rate", "esr , erythrocyte sedimentation rate"],
+  anti_tpo: ["anti-tpo", "anti microsomal antibody", "thyroid peroxidase antibody"],
+  folate: ["folate", "folic acid", "vitamin b9/folic acid"],
+  uibc: ["uibc", "unsat.iron-binding capacity", "unsaturated iron binding capacity"],
+  plcr: ["platelet to large cell ratio", "plcr", "p-lcr", "platelet large cell ratio"],
+  urea_creatinine_ratio: ["urea / sr.creatinine ratio", "urea/creatinine ratio"],
+  bun_creatinine_ratio: ["bun / sr.creatinine ratio", "bun/creatinine ratio"],
+  ast_alt_ratio: ["sgot/sgpt ratio", "ast/alt ratio"],
+  albumin_globulin_ratio: ["a : g ratio", "a g ratio", "alb/globulin ratio", "a/g ratio", "albumin globulin ratio"],
+  apob: ["apo-b", "apolipoprotein b"],
+  apoa1: ["apo-a1", "apolipoprotein a1"],
+  ldl_hdl_ratio: ["ldl/hdl", "ldl/hdl ratio"],
+  procalcitonin: ["procalcitonin", "pct procalcitonin"],
+  bun: ["bun", "blood urea nitrogen"],
   // ─── CBC / Hematology ────────────────────────────────────────────
-  hemoglobin: ["hemoglobin", "haemoglobin", "hb", "hgb", "haemoglobin (hb)", "hemoglobin (hb)"],
-  rbc_count: ["rbc count", "rbc", "erythrocyte count", "erythrocyte (rbc) count", "red blood cell count", "red cell count"],
-  pcv: ["pcv", "packed cell volume", "hematocrit", "haematocrit", "hct", "pcv (packed cell volume)"],
+  hemoglobin: ["hemoglobin", "haemoglobin", "hb", "hgb", "haemoglobin (hb)", "hemoglobin (hb)", "hb%"],
+  rbc_count: ["rbc count", "rbc", "erythrocyte count", "erythrocyte (rbc) count", "red blood cell count", "red cell count", "total rbc", "reb blood cells"],
+  pcv: ["pcv", "packed cell volume", "hematocrit", "haematocrit", "hct", "pcv (packed cell volume)", "pcv / hematocrit"],
   mcv: ["mcv", "mean corpuscular volume", "mcv (mean corpuscular volume)"],
-  mch: ["mch", "mean corpuscular hb", "mean corpuscular hemoglobin", "mch (mean corpuscular hb)"],
-  mchc: ["mchc", "mean corpuscular hb concn", "mean corpuscular hemoglobin concentration", "mchc (mean corpuscular hb concn.)"],
-  rdw: ["rdw", "rdw cv", "red cell distribution width", "rdw (red cell distribution width)"],
-  wbc_count: ["wbc count", "wbc", "total leucocytes", "total leukocytes", "total wbc count", "total leucocytes (wbc) count", "total leukocytes (wbc) count"],
-  abs_neutrophils: ["absolute neutrophils count", "abs neutrophils", "absolute neutrophil count", "anc"],
-  abs_lymphocytes: ["absolute lymphocyte count", "abs lymphocytes", "absolute lymphocytes count"],
-  abs_monocytes: ["absolute monocyte count", "abs monocytes", "absolute monocytes count"],
-  abs_eosinophils: ["absolute eosinophil count", "abs eosinophils", "absolute eosinophils count"],
-  abs_basophils: ["absolute basophil count", "abs basophils", "absolute basophils count"],
+  mch: ["mch", "mean corpuscular hb", "mean corpuscular hemoglobin", "mch (mean corpuscular hb)", "mean corpuscular haemoglobin"],
+  mchc: ["mchc", "mean corpuscular hb concn", "mean corpuscular hemoglobin concentration", "mchc (mean corpuscular hb concn.)", "mean corpuscular haemoglobin concentration", "mean corp.hemo. conc"],
+  rdw: ["rdw", "rdw cv", "red cell distribution width", "rdw (red cell distribution width)", "red cell distribution width index", "rdwi"],
+  wbc_count: ["wbc count", "wbc", "total leucocytes", "total leukocytes", "total wbc count", "total leucocytes (wbc) count", "total leukocytes (wbc) count", "total leucocyte count", "total leucocytes count", "total white cell count", "white blood cell count", "tlc"],
+  abs_neutrophils: ["absolute neutrophils count", "abs neutrophils", "absolute neutrophil count", "anc", "absolute neutrophils", "neutrophils - absolute count"],
+  abs_lymphocytes: ["absolute lymphocyte count", "abs lymphocytes", "absolute lymphocytes count", "absolute lymphocytes", "lymphocytes - absolute count", "absoiute lympocyte count"],
+  abs_monocytes: ["absolute monocyte count", "abs monocytes", "absolute monocytes count", "absolute monocytes", "monocytes - absolute count"],
+  abs_eosinophils: ["absolute eosinophil count", "abs eosinophils", "absolute eosinophils count", "absolute eosinophils", "eosinophils - absolute count", "absolute eosinophil count, aec"],
+  abs_basophils: ["absolute basophil count", "abs basophils", "absolute basophils count", "absolute basophils", "basophils - absolute count"],
   neutrophils_pct: ["neutrophils", "neutrophils %", "neutrophils percent"],
   lymphocytes_pct: ["lymphocytes", "lymphocytes %", "lymphocytes percent"],
   monocytes_pct: ["monocytes", "monocytes %", "monocytes percent"],
@@ -38,10 +54,10 @@ const MARKER_ALIASES: Record<string, string[]> = {
 
   // ─── Diabetes / Glucose ──────────────────────────────────────────
   hba1c: ["hba1c", "hba1c - glycated haemoglobin", "hba1c - glycated hb", "glycated hemoglobin", "glycated haemoglobin", "glycosylated hemoglobin", "glycosylated haemoglobin", "glycosylated hemoglobin (hba1c)", "glycosylated haemoglobin (hba1c)", "hba1c (glycosylated hemoglobin)", "glycated hemoglobin (hba1c)", "glycated haemoglobin (hba1c)", "hemoglobin a1c", "haemoglobin a1c", "ghb", "a1c"],
-  fasting_glucose: ["fasting glucose", "fasting blood sugar", "fasting blood sugar (fbs)", "fasting glucose (fbs)", "fbs", "glucose fasting", "blood glucose fasting", "fasting plasma glucose"],
-  pp_glucose: ["pp glucose", "post prandial glucose", "post prandial blood sugar", "ppbs", "postprandial glucose", "2hr pp glucose"],
+  fasting_glucose: ["fasting glucose", "fasting blood sugar", "fasting blood sugar (fbs)", "fasting glucose (fbs)", "fbs", "glucose fasting", "blood glucose fasting", "fasting plasma glucose", "glucose, fasting", "fasting glucose- fbs", "fasting blood sugar(glucose)"],
+  pp_glucose: ["pp glucose", "post prandial glucose", "post prandial blood sugar", "ppbs", "postprandial glucose", "2hr pp glucose", "glucose post prandial, pp", "post prandial blood sugar", "postprandial glucose - ppbs"],
   random_glucose: ["random glucose", "random blood sugar", "rbs", "glucose random"],
-  mean_blood_glucose: ["mean blood glucose", "estimated average glucose", "eag"],
+  mean_blood_glucose: ["mean blood glucose", "estimated average glucose", "eag", "average blood glucose", "average plasma glucose", "estimated average blood glucose"],
 
   // ─── Lipids ──────────────────────────────────────────────────────
   total_cholesterol: ["total cholesterol", "cholesterol total", "cholesterol - total", "cholesterol", "serum cholesterol"],
@@ -50,7 +66,7 @@ const MARKER_ALIASES: Record<string, string[]> = {
   vldl: ["vldl", "vldl cholesterol", "vldl-cholesterol", "very low density lipoprotein"],
   triglycerides: ["triglycerides", "tg", "serum triglycerides"],
   non_hdl: ["non hdl cholesterol", "non-hdl", "non hdl"],
-  chol_hdl_ratio: ["cholesterol / hdl ratio", "total cholesterol / hdl", "chol/hdl"],
+  chol_hdl_ratio: ["cholesterol / hdl ratio", "total cholesterol / hdl", "chol/hdl", "cho/hdl ratio", "cholesterol/hdl", "tc/hdl cholesterol ratio", "total cholesterol/hdl cholesterol ratio"],
 
   // ─── Liver (LFT) ────────────────────────────────────────────────
   sgot: ["sgot", "ast", "aspartate transaminase", "aspartate aminotransferase", "sgot / ast", "sgot / ast (aspartate transaminase)", "aspartate aminotransferase (ast)", "ast (sgot)", "sgot (ast)", "sgot (aspartate aminotransferase)", "ast (aspartate aminotransferase)"],
@@ -59,16 +75,16 @@ const MARKER_ALIASES: Record<string, string[]> = {
   bilirubin_total: ["total bilirubin", "bilirubin total", "bilirubin - total", "serum bilirubin total"],
   bilirubin_direct: ["direct bilirubin", "bilirubin direct", "conjugated bilirubin"],
   bilirubin_indirect: ["indirect bilirubin", "bilirubin indirect", "unconjugated bilirubin"],
-  total_protein: ["total protein", "serum total protein", "protein total"],
+  total_protein: ["total protein", "serum total protein", "protein total", "protein - serum"],
   albumin: ["albumin", "serum albumin"],
-  globulin: ["globulin", "serum globulin"],
-  ggt: ["ggt", "gamma gt", "gamma glutamyl transferase"],
+  globulin: ["globulin", "serum globulin", "globulins"],
+  ggt: ["ggt", "gamma gt", "gamma glutamyl transferase", "ggtp", "gamma glutamyl transferase"],
 
   // ─── Kidney (KFT/RFT) ───────────────────────────────────────────
   creatinine: ["creatinine", "serum creatinine", "creatinine serum"],
-  urea: ["urea", "blood urea", "serum urea", "bun"],
+  urea: ["urea", "blood urea", "serum urea"],
   uric_acid: ["uric acid", "serum uric acid"],
-  egfr: ["egfr", "estimated gfr", "gfr"],
+  egfr: ["egfr", "estimated gfr", "gfr", "estimated glomerular filtration rate", "est. glomerular filtration rate"],
   sodium: ["sodium", "na", "serum sodium"],
   potassium: ["potassium", "k", "serum potassium"],
   chloride: ["chloride", "cl", "serum chloride"],
@@ -77,12 +93,12 @@ const MARKER_ALIASES: Record<string, string[]> = {
   // ─── Thyroid ─────────────────────────────────────────────────────
   tsh: ["tsh", "thyroid stimulating hormone", "thyroid stimulating hormone (tsh)", "tsh (thyroid stimulating hormone)"],
   t3: ["t3", "total t3", "triiodothyronine"],
-  t4: ["t4", "total t4", "thyroxine"],
+  t4: ["t4", "total t4", "thyroxine", "total thyroxine", "tetraiodothyronine"],
   ft3: ["ft3", "free t3", "free triiodothyronine"],
-  ft4: ["ft4", "free t4", "free thyroxine"],
+  ft4: ["ft4", "free t4", "free thyroxine", "free thyroxine"],
 
   // ─── Vitamins / minerals ────────────────────────────────────────
-  vitamin_d: ["vitamin d", "25-oh vitamin d", "25 hydroxy vitamin d", "vitamin d3", "vitamin d total"],
+  vitamin_d: ["vitamin d", "25-oh vitamin d", "25 hydroxy vitamin d", "vitamin d3", "vitamin d total", "total vitamin d", "vitamin d 25 hydroxy", "vitamin d, 25 - hydroxy"],
   vitamin_b12: ["vitamin b12", "b12", "cyanocobalamin", "cobalamin"],
   iron: ["iron", "serum iron", "iron serum"],
   ferritin: ["ferritin", "serum ferritin"],
@@ -120,6 +136,11 @@ const CANONICAL_NAMES: Record<string, string> = {
   ft3: "Free T3",
   ft4: "Free T4",
   tibc: "TIBC",
+  bun: "BUN",
+  uibc: "UIBC",
+  anti_tpo: "Anti-TPO",
+  apoa1: "Apolipoprotein A1",
+  apob: "Apolipoprotein B",
   abs_neutrophils: "Absolute Neutrophil Count",
   abs_lymphocytes: "Absolute Lymphocyte Count",
   abs_monocytes: "Absolute Monocyte Count",
@@ -143,7 +164,39 @@ const aliasToCanonical = new Map<string, string>();
 for (const [canonical, aliases] of Object.entries(MARKER_ALIASES)) {
   for (const alias of [canonical, canonicalLabel(canonical), ...aliases]) {
     aliasToCanonical.set(canonicalize(alias), canonical);
+    aliasToCanonical.set(canonicalize(stripBiomarkerNameNoise(alias)), canonical);
   }
+}
+
+// Remove specimen and assay noise while preserving urine as part of the identity.
+// This keeps urinary glucose and albumin separate from their blood counterparts.
+export function stripBiomarkerNameNoise(printed: string): string {
+  const urinary = /\b(?:urine|urinary)\b|\buri\./i.test(printed);
+  const cleaned = String(printed || "")
+    .toLowerCase()
+    .replace(/choiesteroi|cholesteroi|choiesterol/g, "cholesterol")
+    .replace(/trigiycerides/g, "triglycerides")
+    .replace(/totai leucocyte/g, "total leucocyte")
+    .replace(/blcod sugar/g, "blood sugar")
+    .replace(/haemogiobin/g, "haemoglobin")
+    .replace(/neutrophiis/g, "neutrophils")
+    .replace(/plateiet/g, "platelet")
+    .replace(/red biood ceii/g, "red blood cell")
+    .replace(/red ceil dlstribution/g, "red cell distribution")
+    .replace(/\([^()]*(?:\([^()]*\)[^()]*)*\)/g, (annotation) => {
+      const qualifier = annotation.slice(1, -1).trim();
+      return /^(?:a|total|direct|indirect|free|fasting|procalcitonin)$/i.test(qualifier) ? ` ${qualifier} ` : " ";
+    })
+    .replace(/\b(?:edta|whole blood|serum|plasma|urine|urinary|fluoride|calculated)\b/g, " ")
+    .replace(/^(?:s\.|uri\.)\s*/g, "")
+    .replace(urinary ? /$^/ : /\bblood\b/g, " ")
+    .replace(/competitive binding immunoassay/g, "")
+    .replace(/(?:^|\s)f-\s*/g, " ")
+    .replace(/[-.,/\s]+$/g, "")
+    .replace(/^[\s.,-]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return urinary ? `Urine ${cleaned}` : cleaned;
 }
 
 function canonicalize(s: string): string {
@@ -158,12 +211,13 @@ function canonicalize(s: string): string {
  */
 export function normalizeMarkerName(printed: string): string {
   const key = canonicalize(printed);
-  return aliasToCanonical.get(key) || key;
+  const cleanedKey = canonicalize(stripBiomarkerNameNoise(printed));
+  return aliasToCanonical.get(key) || aliasToCanonical.get(cleanedKey) || cleanedKey;
 }
 
 /** Normalize names for storage while retaining the printed label separately. */
 export function normalizeBiomarkerName(printed: string): string {
-  const key = aliasToCanonical.get(canonicalize(printed));
+  const key = aliasToCanonical.get(canonicalize(printed)) || aliasToCanonical.get(canonicalize(stripBiomarkerNameNoise(printed)));
   return key ? canonicalLabel(key) : printed.trim().replace(/\s+/g, " ").toLowerCase();
 }
 

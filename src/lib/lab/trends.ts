@@ -40,7 +40,8 @@ export function isReadingOutsideReferenceRange(reading: SavedBiomarkerReading): 
 export type BiomarkerReadingStatus = "critical" | "high" | "low" | "normal" | "unknown";
 export type BiomarkerPriority = "needsAttention" | "degraded" | "improved" | "stable";
 
-// Clinical panels use the existing alias normalization and an explicit catch-all.
+// The clinical mapping retains eight core panels, plus urine, hormones and miscellaneous.
+// These 11 panels keep specimen-specific urine tests away from blood tests.
 // Primary markers are listed separately so they appear first within each panel.
 const clinicalPanelDefinitions = [
   {
@@ -51,14 +52,15 @@ const clinicalPanelDefinitions = [
       "TLC", "White Blood Cell Count", "White Blood Cells", "Red Blood Cells",
     ],
     secondary: [
-      "PCV", "MCV", "MCH", "MCHC", "RDW", "RDW-SD", "RDW-CV", "Red Cell Distribution Width CV",
+      "PCV / Hematocrit", "PCV", "MCV", "MCH", "MCHC", "RDW", "RDW-SD", "RDW-CV", "Red Cell Distribution Width CV",
       "Red Cell Distribution Width SD", "MPV", "PDW", "PCT", "Absolute Neutrophil Count",
       "Absolute Lymphocyte Count", "Absolute Monocyte Count", "Absolute Eosinophil Count",
       "Absolute Basophil Count", "Neutrophils %", "Lymphocytes %", "Monocytes %", "Eosinophils %",
       "Basophils %", "Differential Leukocyte Count", "Reticulocyte Count", "Platelet Large Cell Ratio",
       "P-LCR", "P-LCC", "Platelet Large Cell Count", "Mentzer Index", "Neutrophil Lymphocyte Ratio",
       "NLR", "Immature Granulocytes", "Immature Granulocytes %", "Absolute Immature Granulocyte Count",
-      "Polymorphs", "Lymphocyte %", "Monocyte %", "Eosinophil %", "Basophil %", "Neutrophil %",
+      "Nucleated Red Blood Cells", "Nucleated Red Blood Cells %", "Peripheral Blood Smear", "Reticulocyte",
+      "Immature Granulocyte Percentage", "Basophils Percentage", "Eosinophils Percentage", "Lymphocytes Percentage", "Monocytes Percentage", "Neutrophils Percentage", "Polymorphs", "Lymphocyte %", "Monocyte %", "Eosinophil %", "Basophil %", "Neutrophil %",
     ],
   },
   {
@@ -83,7 +85,7 @@ const clinicalPanelDefinitions = [
     ],
     secondary: [
       "VLDL", "Non-HDL", "Cholesterol / HDL Ratio", "LDL/HDL Ratio", "HDL/LDL Ratio", "TC/HDL Ratio",
-      "TG/HDL Ratio", "Apolipoprotein A1", "ApoA1", "ApoB/ApoA1 Ratio", "Total Cholesterol HDL Ratio",
+      "TG/HDL Ratio", "Apolipoprotein A1", "ApoA1", "Trig / HDL Ratio", "ApoB/ApoA1 Ratio", "Total Cholesterol HDL Ratio",
       "TC/HDL", "LDL/HDL", "Cholesterol HDL Ratio", "Non-HDL-C",
     ],
   },
@@ -94,7 +96,7 @@ const clinicalPanelDefinitions = [
       "TSH", "Free T4", "Free T3", "TSH Ultrasensitive", "TSH 3rd Generation",
     ],
     secondary: [
-      "T3", "T4", "Anti-TPO", "Thyroid Peroxidase Antibody", "Anti-Thyroglobulin", "Thyroglobulin",
+      "Total Triiodothyronine", "T3", "T4", "Anti-TPO", "Thyroid Peroxidase Antibody", "Anti-Thyroglobulin", "Thyroglobulin",
       "TSH Receptor Antibody",
     ],
   },
@@ -102,7 +104,7 @@ const clinicalPanelDefinitions = [
     name: "Liver Function (LFT)",
     shortName: "Liver",
     primary: [
-      "ALT", "AST", "Total Bilirubin", "ALP", "GGT", "Albumin",
+      "ALT", "AST", "Bilirubin", "Total Bilirubin", "ALP", "GGT", "Albumin",
     ],
     secondary: [
       "Direct Bilirubin", "Indirect Bilirubin", "Total Protein", "Globulin", "Albumin Globulin Ratio",
@@ -133,7 +135,8 @@ const clinicalPanelDefinitions = [
     secondary: [
       "TIBC", "UIBC", "Unsaturated Iron Binding Capacity", "Transferrin", "Transferrin Saturation",
       "Iron Saturation", "Transferrin Saturation %", "Vitamin A", "Vitamin B1", "Vitamin B6",
-      "Vitamin C", "Vitamin E", "Vitamin K", "Zinc", "Copper", "Selenium",
+      "Vitamin B Complex Profile", "Vitamin B1/Thiamin", "Vitamin B2/Riboflavin", "Vitamin B3/Nicotinic Acid",
+      "Vitamin B5/Pantothenic", "Vitamin B6/P5P", "Vitamin B7/Biotin", "Vitamin C", "Vitamin E", "Vitamin K", "Zinc", "Copper", "Selenium",
     ],
   },
   {
@@ -141,7 +144,7 @@ const clinicalPanelDefinitions = [
     shortName: "Inflammation",
     primary: [
       "CRP", "C-Reactive Protein", "hs-CRP", "High Sensitivity CRP",
-      "High Sensitivity C-Reactive Protein", "ESR", "ESR (Westergren)",
+      "High Sensitivity C-Reactive Protein", "ESR", "ESR (Westergren)", "ESR , Erythrocyte Sedimentation Rate",
       "Erythrocyte Sedimentation Rate", "Rheumatoid Factor", "RF", "ANA", "Antinuclear Antibody",
     ],
     secondary: [
@@ -150,8 +153,30 @@ const clinicalPanelDefinitions = [
     ],
   },
   {
-    name: "Other / Urine / Hormones",
-    shortName: "Other / Urine / Hormones",
+    name: "Urine Routine & Microscopy",
+    shortName: "Urine Routine",
+    primary: [],
+    secondary: [
+      "Pus Cells", "Puscells", "Pus Ceils", "Epithelial Cells", "Epithelialcells", "Specific Gravity", "Sp. Gravity",
+      "Appearance", "Colour", "Color", "Bacteria", "Crystals", "Casts", "Ketone", "Ketones", "Ketone Bodies",
+      "Leucocyte Esterase", "Leukocyte Esterase", "Leucocytes", "Nitrite", "Nitrites", "Nitrates", "Mucus",
+      "pH", "pH Reaction", "Yeast", "Urobilinogen", "Urobiiinogen", "Bile Pigment", "Bile Salts", "Bile Salt",
+      "Biie Pigment", "RBCs", "Volume", "Sugar",
+    ],
+  },
+  {
+    name: "Hormones & Special Tests",
+    shortName: "Hormones & Special Tests",
+    primary: [],
+    secondary: [
+      "FSH", "Follicle Stimulating Hormone", "LH", "Luteinising Hormone", "Luteinizing Hormone",
+      "Prolactin", "PRL", "Testosterone", "Estradiol", "Progesterone", "Cortisol", "DHEA-S",
+      "PSA", "Total PSA", "Prostate Specific Antigen", "CA-125", "Beta HCG", "Parathyroid Hormone", "PTH",
+    ],
+  },
+  {
+    name: "Other / Miscellaneous",
+    shortName: "Other",
     primary: [],
     secondary: [],
   },
@@ -167,7 +192,11 @@ for (const { name, primary, secondary } of clinicalPanelDefinitions) {
 }
 
 export function getBiomarkerClinicalPanel(canonicalName: string): BiomarkerClinicalPanel {
-  return clinicalPanelByMarker.get(normalizeMarkerName(canonicalName))?.panel ?? "Other / Urine / Hormones";
+  // Check urine context before stripping specimen labels from blood analytes.
+  if (/\b(?:urine|urinary)\b|\buri\./i.test(canonicalName)) return "Urine Routine & Microscopy";
+  if (/^protein[.\s]*$/i.test(canonicalName.trim())) return "Other / Miscellaneous";
+  if (/\bprotein\b.*\bserum\b|\bserum\b.*\bprotein\b/i.test(canonicalName)) return "Liver Function (LFT)";
+  return clinicalPanelByMarker.get(normalizeMarkerName(canonicalName))?.panel ?? "Other / Miscellaneous";
 }
 
 export function isBiomarkerHeadlineDriver(canonicalName: string): boolean {

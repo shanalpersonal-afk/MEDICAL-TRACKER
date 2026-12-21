@@ -75,8 +75,8 @@ export function ShareProfileDialog({ memberId, memberName }: { memberId: string;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button className="flex-1 rounded-full bg-white text-foreground hover:bg-white/90" />}>
-        <Share2 className="h-4 w-4" /> Share Profile
+      <DialogTrigger render={<Button className="shrink-0 rounded-full bg-white text-foreground hover:bg-white/90" />}>
+        <Share2 className="h-4 w-4" /> Share
       </DialogTrigger>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Share {memberName}&apos;s profile</DialogTitle></DialogHeader>

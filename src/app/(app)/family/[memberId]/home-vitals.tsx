@@ -183,7 +183,7 @@ export function LogVitalDialog({ memberName, saveVital }: {
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger render={<Button className="min-h-11 h-auto w-full rounded-xl bg-white/10 px-2 py-2.5 text-sm font-bold text-white border border-white/25 hover:bg-white/20" />}>
+      <DialogTrigger render={<Button className="min-h-11 h-auto rounded-xl bg-white/10 px-2 py-2.5 text-sm font-bold text-white border border-white/25 hover:bg-white/20" />}>
         <Plus className="h-4 w-4 shrink-0" /> Log Vital
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">

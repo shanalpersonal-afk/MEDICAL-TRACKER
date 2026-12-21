@@ -11,16 +11,20 @@ import { MemberRecordCard } from "./member-record-card";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 import { MemberMedicines } from "./member-medicines";
 
+import { MemberProfileTabs, type MemberProfileTab } from "./member-profile-tabs";
+
 export function SharedMemberProfile({ member, records, reload }: { member: AccessibleMember; records: MemberHealthRecord[]; reload: () => void }) {
   const homeVitals = useHomeVitals(member.id);
+  const [activeTab, setActiveTab] = useState<MemberProfileTab>("insights");
   const [search, setSearch] = useState("");
   const canWrite = member.accessRole === "EDITOR";
-  const filtered = records.filter((record) => [record.title, record.doctor_name, record.diagnosis, record.hospital_name, record.notes].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  const filtered = [...records].sort((a, b) => (b.visit_date || b.created_at).localeCompare(a.visit_date || a.created_at)).filter((record) => [record.title, record.doctor_name, record.diagnosis, record.hospital_name, record.notes].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())));
 
   return (
-    <div className="pb-24">
+    <div className="max-w-5xl mx-auto pb-6">
       <AppHeader title="Shared profile" showBack />
       <div className="p-4 space-y-5">
+        {/* Keep identity, access and actions together in a compact header. */}
         <section className="rounded-2xl bg-gradient-to-br from-[#17171A] to-[#243936] p-4 text-white space-y-4">
           <div className="flex items-center gap-3">
             <MemberAvatar name={member.name} avatarUrl={member.avatar_url} size="lg" />
@@ -28,27 +32,29 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
               <h1 className="text-xl font-bold break-words">{member.name}</h1>
               <p className="text-xs text-white/70">Shared by {member.sharedByName || "profile owner"}</p>
             </div>
-            <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold">{canWrite ? "Co-Manager" : "Viewer"}</span>
+            <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold">{canWrite ? "Co-Manager • View & Upload" : "View Only"}</span>
           </div>
           <div className="text-sm text-white/80 space-y-1">
+            <p>{records.length} records</p>
             {member.blood_group && <p>Blood group {member.blood_group}</p>}
             {member.allergies.length > 0 && <p>Allergies · {member.allergies.join(", ")}</p>}
             {member.chronic_conditions.length > 0 && <p>Conditions · {member.chronic_conditions.join(", ")}</p>}
           </div>
           {canWrite && <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Link href={`/lab-insights?memberId=${encodeURIComponent(member.id)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950"><Plus className="h-4 w-4 shrink-0" /> Upload Report</Link>
               <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
             </div>
-            <Link href={`/family/${member.id}/edit`} className="flex items-center justify-center gap-2 rounded-xl border border-white/20 p-3 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>
+            <Link href={`/family/${member.id}/edit`} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 px-3 py-2 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>
           </div>}
         </section>
 
-        <MemberMedicines key={`${member.id}-${member.accessRole}`} memberId={member.id} canWrite={canWrite} onSaved={reload} />
-        <HomeVitalsCard data={homeVitals} canWrite={canWrite} />
-        <MemberBiomarkerInsights key={`${member.id}-${member.accessRole}`} memberId={member.id} />
+        <MemberProfileTabs activeTab={activeTab} onSelectTab={setActiveTab} />
+        <div hidden={activeTab !== "medicines"}><MemberMedicines key={`${member.id}-${member.accessRole}`} memberId={member.id} canWrite={canWrite} onSaved={reload} /></div>
+        <div hidden={activeTab !== "vitals"} className="space-y-3">{canWrite && <div className="w-fit rounded-xl bg-foreground"><LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} /></div>}<HomeVitalsCard data={homeVitals} canWrite={canWrite} /></div>
+        <div hidden={activeTab !== "insights"}><MemberBiomarkerInsights key={`${member.id}-${member.accessRole}`} memberId={member.id} /></div>
 
-        <section className="space-y-3">
+        <section hidden={activeTab !== "records"} className="space-y-3">
           <h2 className="text-base font-bold">Records &amp; Timeline ({records.length})</h2>
           <div className="relative">
             <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />

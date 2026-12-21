@@ -4,7 +4,7 @@
 
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust), 2 (Home Vitals), 3 (Prescription Upload and Medicine Management), and 4 (Original Medical Files and Scan / Diagnostic Reports) are implemented. Version 0.1.0 also includes the unified medical report upload flow, with automatic lab and diagnostic extraction, shared original files and reference-checked deletion. Same-day overlap detection and smart upsert for interim and final lab and diagnostic reports are implemented. Typecheck passes. Ready to push to GitHub/Vercel and test overlapping reports, combined health checkups, pure diagnostic and pure lab PDFs with the existing Neon schema and UploadThing configuration.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses eleven clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust), 2 (Home Vitals), 3 (Prescription Upload and Medicine Management), and 4 (Original Medical Files and Scan / Diagnostic Reports) are implemented. Version 0.1.0 also includes the unified medical report upload flow, with automatic lab and diagnostic extraction, shared original files and reference-checked deletion. Same-day overlap detection and smart upsert for interim and final lab and diagnostic reports are implemented. Typecheck passes. Ready to push to GitHub/Vercel and test overlapping reports, combined health checkups, pure diagnostic and pure lab PDFs with the existing Neon schema and UploadThing configuration.
 
 ## Technology
 
@@ -566,3 +566,48 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0, typecheck passing, ready to deploy to Vercel. Inline smoke checks passed for nonconsecutive target-page batching, missing-only request retries, image fallback, partial and complete audit transitions, preservation of previously successful pages, and mocked save behavior for Viewer denial, existing lab/diagnostic merges, shared-file audit updates and stale-save rejection. No schema change, environment change, live Neon write or UploadThing deletion was performed. Live PDF streaming, Gemini extraction and browser/Neon integration remain pending.
 - Next steps: Push to GitHub/Vercel, then test **Refresh AI Analysis** and **Retry Missing Pages** on the live app. Verify OWNER/EDITOR/VIEWER eligibility, a saved partial PDF with mixed text/image pages, inspection and saving of recovered findings, page-audit completion, still-failing pages, and the absence of duplicate chart points.
+
+## Pass 1 UX: Member Profile (version 0.1.0)
+
+- Reorganized owned and shared Member Profiles into four mobile-friendly sections: **Insights** (default), **Vitals**, **Medicines**, and **Records**. Existing clinical summary, panel overview, biomarker priorities, vital trends, medicine management, record search, original-file viewing and missing-page retries are retained in their respective sections. Sections remain mounted when switching to preserve in-progress work.
+- Compacted the profile header with wrapping upload/log actions and compact Share, Doctor Link, Export and Edit controls where existing permissions allow. Identity shows the full member name, Owner or shared access role, blood group and record count. VIEWER users retain read-only access and Share remains owner-only.
+- Constrained the main app shell and profiles with `max-w-5xl mx-auto`. Removed the overlapping floating **Scan a document** pill; existing bottom navigation Scan access remains available.
+- Modified paths: `src/app/(app)/layout.tsx`, `src/app/(app)/family/[memberId]/page.tsx`, `src/app/(app)/family/[memberId]/shared-member-profile.tsx`, `src/app/(app)/family/[memberId]/member-profile-tabs.tsx` (new), `src/app/(app)/family/[memberId]/home-vitals.tsx`, `src/app/(app)/family/[memberId]/share-profile-dialog.tsx`, and `PROJECT_CONTEXT.md`.
+- Current version/status: Version 0.1.0. Typecheck passing, ready for Pass 2. Browser visual and live integration checks remain pending. No schema, environment or data changes.
+- Next steps: **Run Pass 2: Home Screen Redesign**.
+
+## Pass 2 UX: Care Circle Command Center (version 0.1.0)
+
+- Redesigned Home into the Care Circle Command Center with a compact greeting, Upload Report and Add Member actions, and existing global search. Removed MediFamily branding, the notification bell, AI Doctor and Lab Insights hero tiles, health tip banner, All Features accordion and the inherited medicine/appointment dashboard widgets.
+- Pinned the claimed or owned Self profile under My Profile. Family & Shared with Me uses responsive member cards with avatar, name, relation, shared Co-Manager/View Only badges, latest distinct biomarker status/counts, active long-term medicine count, most recent valid BP or sugar reading and last report date. The cards open the existing default Insights tab of each profile. Unknown biomarker status is presented explicitly.
+- Added a conditional Pending actions banner linking eligible Claim Your Profile invites to Family Management and saved partial reports to the relevant member profile for review in Records. The summary endpoint checks authenticated MemberAccess, excludes unresolved roles and soft-deleted health rows, and calculates snapshots within a consistent read transaction. The existing member-list and claim endpoints continue to serve their existing callers.
+- Simplified family navigation to Home (Care Circle), Upload Report and More. The More menu includes the signed-in Gmail account, Sign Out, Family Management, Quick Scan Medicine Strip and a link to the existing additional settings/tools page. The dedicated care-home workspace retains its resident and round navigation. Retired tour targets are skipped.
+
+| File | Modified functions and UI |
+| --- | --- |
+| `src/app/(app)/home/page.tsx` | `HomePage`, `MemberHealthCard`, `SnapshotChip`, `PendingActionsBanner`, `formatReportDate` |
+| `src/app/api/members/summary/route.ts` | New authenticated `GET /api/members/summary`, `CareCircleMember`, `formatLatestVital` |
+| `src/components/layout/bottom-nav.tsx` | `BottomNav`, `AccountMenu`, `handleSignOut`, three-item family navigation |
+| `src/app/(app)/layout.tsx` | `AppTourController` skips retired Home and family navigation targets |
+| `PROJECT_CONTEXT.md` | Pass 2 handoff |
+
+- Current version/status: Version 0.1.0, typecheck passing, ready for Pass 3. The first typecheck flagged a nullable MemberAccess role; the summary now excludes unresolved roles before querying health data and the second `npm run typecheck` passed. Live browser, Google OAuth and Neon integration checks remain pending.
+- Next steps: **Run Pass 3: Fix `Other (20)` clinical panel grouping.**
+
+
+## Pass 3: Clinical panel mapping and normalization (version 0.1.0)
+
+- Audited uncategorized `canonicalName` strings using a Node/Prisma transaction set to READ ONLY. The query selected only distinct `canonicalName` strings, with no member identifiers, names, dates or values. Neon returned 357 distinct names, of which 296 previously mapped to Other / Urine / Hormones. The first sandbox connection failed; the authorized network retry succeeded.
+- Added Urine Routine & Microscopy, Hormones & Special Tests and Other / Miscellaneous as separate panels. Retaining the eight existing core panels produces **11 panels**, resolving the specification's conflicting 10-panel comment request in favor of the requested separate categories.
+- Expanded Indian lab alias and prefix/suffix matching for specimen labels, calculated/assay annotations, common abbreviations and observed OCR misspellings. Covered CBC indices and absolute counts, lipids and ratios, liver enzymes and proteins, kidney/electrolytes, thyroid, iron/vitamins and inflammation. Kept urine context in normalization and checked it before blood panel matching. Meaningful parenthesized qualifiers are preserved. BUN and urea have distinct normalization keys.
+- Reclassified the same 357-name snapshot after the change. **287 distinct names moved out of the old catch-all**, reducing miscellaneous from 296 to 9. Final distribution is CBC 118, urine 64, liver 43, lipids 37, kidney/electrolytes 25, vitamins/minerals 21, glycemic 13, thyroid 11, inflammation/autoimmune 9, hormones/special tests 7 and miscellaneous 9.
+- Remaining miscellaneous names are `blood`, `others`, `parasite`, `protein`, `p/qrs/t axes`, `pr interval`, `qrs duration`, `qt/qtc interval` and `vent. rate`. Ambiguous specimen-free labels and ECG measurements retain the miscellaneous fallback. Existing database rows were untouched.
+
+| File | Modified helpers and definitions |
+| --- | --- |
+| `src/lib/lab/normalize.ts` | `MARKER_ALIASES`, `CANONICAL_NAMES`, alias lookup construction, new `stripBiomarkerNameNoise`, `normalizeMarkerName`, `normalizeBiomarkerName` |
+| `src/lib/lab/trends.ts` | `clinicalPanelDefinitions`, `getBiomarkerClinicalPanel`, expanded clinical panel names and mapping comments |
+| `PROJECT_CONTEXT.md` | Current panel count and Pass 3 handoff |
+
+- Current version/status: Version 0.1.0. Typecheck passing, ready to deploy UX overhaul to Vercel. `npm run typecheck` passed on the first attempt. Inline regression checks passed for specimen prefixes, urine/blood separation, BUN/urea separation, PCT/procalcitonin distinction, thyroid, lipids, liver, vitamins and serum/urine protein classification. Live browser verification remains pending.
+- Next steps: **Push to GitHub/Vercel and test the redesigned Home + 4-tab Member Profile + refined clinical panels on mobile and laptop.**

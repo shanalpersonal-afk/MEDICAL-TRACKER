@@ -10,6 +10,7 @@ import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { AppTour } from "@/components/tour/app-tour";
 import { APP_TOUR_STEPS, useAppTour } from "@/hooks/use-app-tour";
 import { SessionProvider } from "next-auth/react";
+import { useSettingsStore } from "@/stores/settings-store";
 
 class ErrorBoundary extends Component<
   { children: ReactNode },
@@ -127,7 +128,7 @@ function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: s
       <OfflineIndicator />
       <PinLockScreen />
       <ErrorBoundary>
-        <main className="pb-20">{children}</main>
+        <main className="max-w-5xl mx-auto pb-20">{children}</main>
       </ErrorBoundary>
       <BottomNav />
       <AppTourController />
@@ -137,10 +138,13 @@ function AuthenticatedApp({ children, userId }: { children: ReactNode; userId: s
 
 function AppTourController() {
   const { open, complete, skip } = useAppTour();
+  const careHomeMode = useSettingsStore((state) => state.careHomeMode);
   if (!open) return null;
-  // Skip tour stops for the retired Wellness tab and ABHA shortcut.
+  // Skip tour stops for retired Home features and navigation items.
+  const retiredSelectors = ["nav-wellness", "home-abha", "home-ai-row", "home-all-features", "nav-family"];
+  if (!careHomeMode) retiredSelectors.push("nav-scan");
   const steps = APP_TOUR_STEPS.filter(
-    (step) => !step.selector?.includes("nav-wellness") && !step.selector?.includes("home-abha")
+    (step) => !retiredSelectors.some((selector) => step.selector?.includes(selector))
   );
   return (
     <AppTour

@@ -9,7 +9,6 @@ import {
   Download,
   Share2,
   Search,
-  Scan,
   FileText,
   Plus,
   ArrowUpRight,
@@ -35,6 +34,8 @@ import { ShareProfileDialog } from "./share-profile-dialog";
 import { SharedMemberProfile } from "./shared-member-profile";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 import { MemberMedicines } from "./member-medicines";
+
+import { MemberProfileTabs, type MemberProfileTab } from "./member-profile-tabs";
 
 // Plain-language chip labels (R1 elder-friendly spec).
 const FILTER_PLAIN_LABELS: Record<RecordType, string> = {
@@ -63,6 +64,7 @@ export default function MemberDetailPage({
 
 function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string; serverData: NonNullable<ReturnType<typeof useAccessibleMember>["data"]>; reload: () => void }) {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<MemberProfileTab>("insights");
   const homeVitals = useHomeVitals(memberId);
   const { member: localMember, isLoading } = useMember(memberId);
   const member = localMember?.user_id === serverData.member.user_id ? localMember : serverData.member;
@@ -165,8 +167,8 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
   const role = isSelf ? "You (Self)" : RELATION_LABELS[member.relation] || member.relation;
 
   return (
-    <div className="pb-28 bg-background">
-      {/* Dark member header — R1 spec */}
+    <div className="max-w-5xl mx-auto pb-6 bg-background">
+      {/* Compact identity and wrapping actions keep Insights close to the fold. */}
       <div
         className="text-white rounded-b-[28px] overflow-hidden px-4 pt-4 pb-5"
         style={{
@@ -193,7 +195,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         </div>
 
         {/* Member identity row */}
-        <div className="flex items-center gap-3 mt-5">
+        <div className="flex items-center gap-3 mt-3">
           <div className="shrink-0">
             <MemberAvatar
               name={member.name}
@@ -203,10 +205,10 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
           </div>
           <div className="flex-1 min-w-0">
             <h1 className="text-[26px] font-bold tracking-tight leading-none truncate">
-              {member.name.split(" ")[0]}
+              {member.name}
             </h1>
             <p className="text-[12.5px] text-white/60 font-medium mt-1.5">
-              {role}
+              {role} · Owner
               {age != null ? ` · Age ${age}` : ""}
             </p>
             <div className="flex items-center gap-1.5 mt-2">
@@ -228,47 +230,27 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         </div>
 
         {/* Quick actions use the current member for both lab reports and home readings. */}
-        <div className="mt-5 grid grid-cols-2 gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950 transition-colors hover:bg-teal-200">
             <Plus className="h-4 w-4 shrink-0" /> Upload Report
           </Link>
           <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
         </div>
 
-        {/* Quick row: Download + Share */}
-        <div className="flex gap-2 mt-3">
-          <button
-            onClick={handleDownloadReport}
-            className="flex-1 h-10 rounded-full bg-white/10 border border-white/10 flex items-center justify-center gap-2 text-[12px] font-bold active:scale-[0.97] transition-transform"
-          >
-            <Download className="h-3.5 w-3.5" /> Download
-          </button>
-          <Link href={`/family/${memberId}/share`} className="flex-1">
-            <button className="w-full h-10 rounded-full bg-white text-foreground flex items-center justify-center gap-2 text-[12px] font-bold shadow-sm active:scale-[0.97] transition-transform">
-              <Share2 className="h-3.5 w-3.5" /> Doctor Link
-            </button>
-          </Link>
-        </div>
-        <div className="mt-2 flex"><ShareProfileDialog memberId={memberId} memberName={member.name} /></div>
-
-        {/* Search — lives inside the dark header */}
-        <div className="relative mt-4">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-white/50" />
-          <input
-            value={search}
-            onChange={(e) => handleSearch(e.target.value)}
-            placeholder="Search records"
-            className="w-full h-11 pl-10 pr-4 rounded-2xl bg-white/8 border border-white/10 text-[13px] font-medium text-white placeholder:text-white/45 focus:outline-none focus:ring-2 focus:ring-white/30"
-          />
+        <div className="flex flex-wrap items-center gap-2 mt-2">
+          <button onClick={handleDownloadReport} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/20 px-3 text-xs font-semibold"><Download className="h-3.5 w-3.5" /> Export</button>
+          <Link href={`/family/${memberId}/share`} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/20 px-3 text-xs font-semibold"><Share2 className="h-3.5 w-3.5" /> Doctor Link</Link>
+          {serverData.member.accessRole === "OWNER" && <ShareProfileDialog memberId={memberId} memberName={member.name} />}
         </div>
       </div>
 
       <div className="px-4 pt-4 space-y-4">
-        {!search && <MemberMedicines memberId={memberId} canWrite={serverData.member.accessRole === "OWNER"} onSaved={reload} />}
-        {!search && <HomeVitalsCard data={homeVitals} canWrite />}
-        {/* Show the saved clinical summary and prioritized biomarkers before records. */}
-        {!search && <MemberBiomarkerInsights key={memberId} memberId={memberId} />}
-
+        <MemberProfileTabs activeTab={activeTab} onSelectTab={setActiveTab} />
+        <div hidden={activeTab !== "medicines"}><MemberMedicines memberId={memberId} canWrite={serverData.member.accessRole === "OWNER"} onSaved={reload} /></div>
+        <div hidden={activeTab !== "vitals"} className="space-y-3"><div className="w-fit rounded-xl bg-foreground"><LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} /></div><HomeVitalsCard data={homeVitals} canWrite /></div>
+        <div hidden={activeTab !== "insights"}><MemberBiomarkerInsights key={memberId} memberId={memberId} /></div>
+        <section hidden={activeTab !== "records"} className="space-y-4">
+          <div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><input aria-label="Search records" value={search} onChange={(event) => handleSearch(event.target.value)} placeholder="Search records" className="w-full h-11 rounded-xl border bg-background pl-10 pr-4 text-sm" /></div>
         {/* Quick access to the most recent medical record. */}
         {latestRecord && !search && (
           <div className="rounded-2xl bg-[#ECE7F6]/50 border border-[#4A3B7A]/15 p-4">
@@ -377,6 +359,8 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
           </div>
         )}
 
+        </section>
+
         {/* Delete (kept for non-self members) */}
         {!isSelf && (
           <div className="pt-8 pb-2">
@@ -427,14 +411,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         )}
       </div>
 
-      {/* Scan FAB — primary R1 action */}
-      <Link
-        href={`/scan?memberId=${memberId}`}
-        className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 h-12 px-5 rounded-full bg-foreground text-background text-[13px] font-extrabold tracking-tight shadow-[0_10px_24px_rgba(11,11,12,0.25)] active:scale-95 transition-transform"
-      >
-        <Scan className="h-[18px] w-[18px]" />
-        Scan a document
-      </Link>
+
     </div>
   );
 }
