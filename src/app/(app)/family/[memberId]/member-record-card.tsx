@@ -70,7 +70,7 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
 
   async function changeRecord(method: "PATCH" | "DELETE") {
     if (!canWrite || busy) return;
-    if (method === "DELETE" && !window.confirm(record.fileUrl ? "Delete this medical record and its original file?" : "Delete this medical record?")) return;
+    if (method === "DELETE" && !window.confirm(record.fileUrl ? "Delete this medical record? The original file is removed if no other records use it." : "Delete this medical record?")) return;
     setBusy(true);
     try {
       const response = await fetch(endpoint, {

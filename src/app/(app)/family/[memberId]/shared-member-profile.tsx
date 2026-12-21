@@ -37,7 +37,7 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
           </div>
           {canWrite && <div className="space-y-2">
             <div className="grid grid-cols-2 gap-2">
-              <Link href={`/lab-insights?memberId=${encodeURIComponent(member.id)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950"><Plus className="h-4 w-4 shrink-0" /> Upload Lab / Scan</Link>
+              <Link href={`/lab-insights?memberId=${encodeURIComponent(member.id)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950"><Plus className="h-4 w-4 shrink-0" /> Upload Report</Link>
               <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
             </div>
             <Link href={`/family/${member.id}/edit`} className="flex items-center justify-center gap-2 rounded-xl border border-white/20 p-3 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>

@@ -91,8 +91,12 @@ export async function DELETE(
       await tx.careHomeShare.deleteMany({ where });
       await tx.healthRecord.deleteMany({ where });
       await tx.member.delete({ where: { id } });
-      const fileKeys = attachedRecords.flatMap((record) => record.fileKey ? [record.fileKey] : []);
-      if (fileKeys.length) await deleteMedicalFiles(fileKeys);
+      // Delete each original only if no remaining record references it.
+      const fileKeys = [...new Set(attachedRecords.flatMap((record) => record.fileKey ? [record.fileKey] : []))];
+      for (const fileKey of fileKeys) {
+        const remainingReferences = await tx.healthRecord.count({ where: { fileKey } });
+        if (remainingReferences === 0) await deleteMedicalFiles(fileKey);
+      }
       return NextResponse.json({ success: true });
     }, { isolationLevel: "Serializable", timeout: 20000 });
   } catch (err) {

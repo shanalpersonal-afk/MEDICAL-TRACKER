@@ -63,21 +63,24 @@ export async function DELETE(_request: NextRequest, { params }: Context) {
       if (!record) return NextResponse.json({ error: "Record not found" }, { status: 404 });
       if (record.is_deleted && !record.fileKey) return NextResponse.json({ success: true });
 
-      // Mark the record deleted and remove its original from UploadThing.
-      // Keep the key available for retry if storage deletion fails.
+      // Other records may share this original file. Remove it from storage
+      // only when no other record references the key.
       await tx.healthRecord.update({
         where: { id: recordId, member_id: id },
         data: { is_deleted: true },
       });
       if (record.fileKey) {
-        await deleteMedicalFiles(record.fileKey);
+        const remainingReferences = await tx.healthRecord.count({
+          where: { fileKey: record.fileKey, id: { not: recordId } },
+        });
+        if (remainingReferences === 0) await deleteMedicalFiles(record.fileKey);
         await tx.healthRecord.update({
           where: { id: recordId, member_id: id },
           data: { fileKey: null, fileUrl: null, fileName: null, fileMimeType: null },
         });
       }
       return NextResponse.json({ success: true });
-    }, { timeout: 20000 });
+    }, { isolationLevel: "Serializable", timeout: 20000 });
   } catch (error) {
     console.error("Member record deletion failed", error instanceof Error ? error.message : String(error));
     return NextResponse.json({ error: "Couldn't delete the record and its original file. Please retry." }, { status: 502 });

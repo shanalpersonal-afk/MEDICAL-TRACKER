@@ -14,7 +14,7 @@ const diagnosticPageSchema = z.object({
 const DIAGNOSTIC_EXTRACTION_PROMPT = `Extract the written findings from this diagnostic report page.
 Return only JSON with these fields:
 {"reportType":null,"reportDate":null,"facilityName":null,"keyFindings":[],"impression":null}
-reportType must be one of Ultrasound, ECG, Echocardiogram, X-Ray, CT/MRI, Other diagnostic report, or null if unclear.
+reportType must be one of Ultrasound, ECG, Echocardiogram, X-Ray, CT/MRI, Eye Checkup, Other diagnostic report, or null if unclear.
 Use the printed report date in YYYY-MM-DD format. Use the printed facility name.
 Copy concise key findings, including measurements, units, locations, and negations. Extract the printed impression or conclusion if present.
 Preserve uncertainty in the report. Do not invent or interpret findings from raw scan images, ECG traces, or missing text.

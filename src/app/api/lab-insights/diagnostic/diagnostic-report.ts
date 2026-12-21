@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const DIAGNOSTIC_REPORT_TYPES = ["Ultrasound", "ECG", "Echocardiogram", "X-Ray", "CT/MRI", "Other diagnostic report"] as const;
+export const DIAGNOSTIC_REPORT_TYPES = ["Ultrasound", "ECG", "Echocardiogram", "X-Ray", "CT/MRI", "Eye Checkup", "Other diagnostic report"] as const;
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(value);
@@ -22,6 +22,7 @@ export const extractedDiagnosticReportSchema = diagnosticReportSchema.extend({
   reportDate: dateSchema.nullable().catch(null),
   facilityName: z.string().trim().max(300).nullable(),
   impression: z.string().trim().max(10000).nullable(),
+  continuesPreviousPage: z.boolean().default(false),
 });
 
 export type ExtractedDiagnosticReport = z.infer<typeof extractedDiagnosticReportSchema>;

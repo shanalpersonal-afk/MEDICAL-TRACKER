@@ -230,7 +230,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         {/* Quick actions use the current member for both lab reports and home readings. */}
         <div className="mt-5 grid grid-cols-2 gap-2">
           <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950 transition-colors hover:bg-teal-200">
-            <Plus className="h-4 w-4 shrink-0" /> Upload Lab / Scan
+            <Plus className="h-4 w-4 shrink-0" /> Upload Report
           </Link>
           <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
         </div>

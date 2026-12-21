@@ -8,11 +8,9 @@ import {
   Upload,
   FileText,
   Loader2,
-  AlertTriangle,
   CheckCircle2,
   ArrowDown,
   ArrowUp,
-  Minus,
   ShieldAlert,
   Info,
   Save,
@@ -21,19 +19,11 @@ import {
   ArrowLeftRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { AppHeader } from "@/components/layout/app-header";
 import { useLocale } from "@/lib/i18n/use-locale";
 import { useMembers } from "@/hooks/use-members";
-import { useRecords } from "@/hooks/use-records";
 import { useHealthMetrics } from "@/hooks/use-health-metrics";
 import { handleQuotaError } from "@/lib/ai/quota-client";
 import { normalizeBiomarkerName, parseBiomarkerValue, splitBiomarkerResult } from "@/lib/lab/normalize";
@@ -51,7 +41,9 @@ import type { AccessibleMember } from "../family/use-member-access";
 import type { MemberHealthRecord } from "../family/use-member-access";
 import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
 import { compressDataUrl, uploadOriginalMedicalFile, validateMedicalFile } from "./upload-original-file";
-import { DiagnosticReportUpload } from "./diagnostic-report-upload";
+import { createDiagnosticReview, DiagnosticSectionsReview, type ReviewedDiagnosticSection } from "./diagnostic-report-upload";
+import { renderCombinedReportPages } from "./render-report-pages";
+import { diagnosticReportSchema, type ExtractedDiagnosticReport } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
 
 /**
  * Extract vitals (BP, sugar, temperature, SpO2) from lab markers
@@ -155,6 +147,7 @@ interface LabInsight {
   report_date?: string;
   lab_name?: string;
   markers: LabMarker[];
+  diagnosticSections: ExtractedDiagnosticReport[];
   summary: string;
   /** AI-generated warm doctor-explaining-to-patient paragraph (4-6 sentences).
    *  This is the headline insight the patient reads first — reads like a
@@ -192,16 +185,15 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     ...accessibleMembers,
     ...localMembers.filter((member) => member.user_id === userId && !accessibleMembers.some((accessible) => accessible.id === member.id)).map((member) => ({ ...member, accessRole: "OWNER" as const, isShared: false, sharedByName: null })),
   ];
-  const members = allMembers.filter((member) => member.accessRole !== "VIEWER");
+  const members = allMembers.filter((member) => member.accessRole === "OWNER" || member.accessRole === "EDITOR");
   const requestedViewer = allMembers.some((member) => member.id === requestedMemberId && member.accessRole === "VIEWER");
   const canUpload = !accessLoading && !requestedViewer && members.length > 0;
-  const { addRecord } = useRecords();
   const { addMetric } = useHealthMetrics();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [reportMode, setReportMode] = useState<"lab" | "diagnostic">("lab");
-  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticSections, setDiagnosticSections] = useState<ReviewedDiagnosticSection[]>([]);
   const [pendingAttachment, setPendingAttachment] = useState<UploadedMedicalFile | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [failedPageCount, setFailedPageCount] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBlob, setImageBlob] = useState<File | null>(null);
   const [insights, setInsights] = useState<LabInsight | null>(null);
@@ -217,7 +209,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   // Review the extracted values before saving them to the member's records.
   const [review, setReview] = useState<{ reportDate: string; labName: string; markers: ReviewedBiomarker[] } | null>(null);
   const [hasMarkerEdits, setHasMarkerEdits] = useState(false);
-  const [pendingRecord, setPendingRecord] = useState<{ id: string; createdLocally: boolean } | null>(null);
+  const [pendingRecord, setPendingRecord] = useState<{ id: string } | null>(null);
   // Multi-page PDF progress state
   const [pageProgress, setPageProgress] = useState<{ current: number; total: number; stage: "rendering" | "analyzing" | "" }>({ current: 0, total: 0, stage: "" });
 
@@ -238,8 +230,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     [selectedMemberId]
   ) ?? 0;
 
-  function initializeLabReview(analysis: LabInsight) {
+  function initializeCombinedReview(analysis: LabInsight) {
     setInsights(analysis);
+    setDiagnosticSections(analysis.diagnosticSections.map(createDiagnosticReview));
     setReview({
       reportDate: getReviewReportDate(analysis.report_date),
       labName: analysis.lab_name || "",
@@ -264,7 +257,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !canUpload) return;
+    if (!file || !canUpload || !selectedMemberId || isAnalyzing) return;
 
     e.target.value = "";
     try {
@@ -278,48 +271,31 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setSaved(false);
     setInsights(null);
     setReview(null);
+    setDiagnosticSections([]);
+    setFailedPageCount(0);
     setHasMarkerEdits(false);
     setPendingRecord(null);
     e.target.value = "";
-
-    // Auto-select self member if only one
-    if (members.length === 1) {
-      setSelectedMemberId(members[0].id);
-    }
 
     if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
       setPreviewUrl(null);
       await analyzePdfReport(file);
     } else {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = reader.result as string;
+      setIsAnalyzing(true);
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error("Couldn't open the image."));
+          reader.readAsDataURL(file);
+        });
         setPreviewUrl(dataUrl);
-        analyzeImageReport(dataUrl);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const autoSelectMemberFromReport = (patientName: string) => {
-    if (!patientName || members.length <= 1 || selectedMemberId) return;
-    const pname = patientName.toLowerCase().trim();
-    const match = members.find((m) => {
-      const name = m.name.toLowerCase().trim();
-      const firstName = name.split(" ")[0];
-      const patientFirst = pname.split(" ")[0];
-      return (
-        name === pname ||
-        name.includes(pname) ||
-        pname.includes(name) ||
-        firstName === patientFirst ||
-        pname.includes(firstName) ||
-        firstName.includes(patientFirst)
-      );
-    });
-    if (match) {
-      setSelectedMemberId(match.id);
-      toast.info(`Auto-selected ${match.name} (matched "${patientName}")`);
+        await analyzeImageReport(dataUrl);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Couldn't open the image.");
+      } finally {
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -338,7 +314,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           "Content-Type": "application/json",
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
         },
-        body: JSON.stringify({ image: payload, locale, memberId: selectedMemberId || undefined }),
+        body: JSON.stringify({ image: payload, locale, memberId: selectedMemberId }),
       });
 
       if (!res.ok) {
@@ -349,16 +325,15 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       }
 
       const data = await res.json();
-      if (!Array.isArray(data.markers) || !data.markers.some((marker: LabMarker) => typeof marker?.name === "string" && marker.name.trim())) {
-        toast.error("Couldn't read any markers from the report. Try a clearer scan.");
+      if (!data.markers.length && !data.diagnosticSections.length) {
+        toast.error("Couldn't read any lab or diagnostic findings. Try a clearer scan.");
         return;
       }
-      initializeLabReview(data);
-      if (data.patient_name) autoSelectMemberFromReport(data.patient_name);
+      initializeCombinedReview(data);
 
       const abnormal = (data.markers || []).filter((m: LabMarker) => m.status !== "normal").length;
       if (abnormal > 0) toast.warning(`${abnormal} marker(s) need attention`);
-      else toast.success("All markers look normal!");
+      else toast.success("Report ready for review.");
     } catch {
       toast.error("Failed to analyze. Check internet connection.");
     } finally {
@@ -376,14 +351,11 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       const authHeaders: Record<string, string> = { "Content-Type": "application/json" };
       if (session?.access_token) authHeaders["Authorization"] = `Bearer ${session.access_token}`;
 
-      // Pipeline: as each page finishes rendering, fire its Gemini call
-      // immediately — don't wait for all pages to render first.
-      const { streamPdfPages, MAX_PDF_PAGES } = await import("@/lib/pdf/extract-pages");
+      // Render every page, keeping the number of concurrent Gemini calls bounded.
 
       // Per-page analyzer with retry logic:
       // - 5xx or network errors: retry once
-      // - Response parsed but markers[] empty: retry up to twice (dense CBC
-      //   pages occasionally return empty on first pass due to token caps)
+      // A valid empty result is expected on cover and disclaimer pages.
       type PdfPageResult = { pageNum: number; data: Partial<LabInsight> | null };
       const analyzePage = async (p: { pageNum: number; totalPages: number; dataUrl: string }, attempt = 0): Promise<PdfPageResult> => {
         const MAX_ATTEMPTS = 3;
@@ -391,7 +363,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           const res = await fetch("/api/lab-insights", {
             method: "POST",
             headers: authHeaders,
-            body: JSON.stringify({ image: p.dataUrl, locale, memberId: selectedMemberId || undefined }),
+            body: JSON.stringify({ image: p.dataUrl, locale, memberId: selectedMemberId }),
           });
           if (!res.ok) {
             // Quota exceeded = hard stop. Don't retry, don't continue — show
@@ -416,16 +388,6 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
             return { pageNum: p.pageNum, data: null };
           }
           const data = await res.json();
-          // If the response has NO markers AND NO patient info, the page
-          // likely dropped out due to token limit or parse failure. Retry.
-          const hasAnything = (Array.isArray(data.markers) && data.markers.length > 0)
-            || data.patient_name
-            || data.lab_name;
-          if (!hasAnything && attempt < MAX_ATTEMPTS - 1) {
-            console.warn(`Page ${p.pageNum} returned empty — retrying (attempt ${attempt + 2})`);
-            await new Promise((r) => setTimeout(r, 800));
-            return analyzePage(p, attempt + 1);
-          }
           return { pageNum: p.pageNum, data };
         } catch (err) {
           if (attempt < MAX_ATTEMPTS - 1) {
@@ -439,15 +401,17 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
       setPageProgress({ current: 0, total: 0, stage: "rendering" });
       const analysisPromises: Promise<PdfPageResult>[] = [];
+      const activeRequests = new Set<Promise<PdfPageResult>>();
       let totalPages = 0;
       let firstPagePreviewSet = false;
       let analyzedCount = 0;
 
       try {
-        totalPages = await streamPdfPages(
+        totalPages = await renderCombinedReportPages(
           file,
-          // Each page fires as soon as it's rendered — kick off analysis immediately
-          (p) => {
+          // Keep at most three page requests in flight, even for long PDFs.
+          async (p) => {
+            if (activeRequests.size >= 3) await Promise.race(activeRequests);
             if (!firstPagePreviewSet) {
               setPreviewUrl(p.dataUrl);
               firstPagePreviewSet = true;
@@ -467,7 +431,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
               });
               return result;
             });
+            activeRequests.add(promise);
             analysisPromises.push(promise);
+            void promise.then(() => activeRequests.delete(promise));
           },
           // onProgress during render (only shown while analyzing hasn't started yet)
           (rendered, total) => {
@@ -475,6 +441,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           }
         );
       } catch (err) {
+        await Promise.all(analysisPromises);
         console.error("PDF render failed:", err);
         toast.error("Couldn't open PDF. Try uploading each page as an image instead.");
         return;
@@ -485,12 +452,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         return;
       }
 
-      if (totalPages >= MAX_PDF_PAGES) {
-        toast.info(`Report has many pages — reading first ${MAX_PDF_PAGES}`);
-      }
-
       const aggregated: LabInsight = {
         markers: [],
+        diagnosticSections: [],
         summary: "",
         urgent_attention: [],
       };
@@ -503,6 +467,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         String(s || "").toLowerCase().replace(/[\s().,/\\-]+/g, "").trim();
       const markersByKey = new Map<string, LabMarker>();
       let failedCount = 0;
+      let previousPageSections: ExtractedDiagnosticReport[] = [];
 
       const allResults = await Promise.all(analysisPromises);
 
@@ -517,13 +482,42 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       for (const result of allResults) {
         if (!result.data) {
           failedCount++;
+          previousPageSections = [];
           continue;
         }
         const pageData = result.data;
 
         if (!aggregated.patient_name && pageData.patient_name) aggregated.patient_name = pageData.patient_name;
-        if (!aggregated.lab_name && pageData.lab_name) aggregated.lab_name = pageData.lab_name;
-        if (!aggregated.report_date && pageData.report_date) aggregated.report_date = pageData.report_date;
+        if (pageData.markers?.length) {
+          if (!aggregated.lab_name && pageData.lab_name) aggregated.lab_name = pageData.lab_name;
+          if (!aggregated.report_date && pageData.report_date) aggregated.report_date = pageData.report_date;
+        }
+
+        // Merge matching diagnostic continuations across adjacent pages.
+        // Separate examinations on the same page stay separate for review.
+        const currentPageSections: ExtractedDiagnosticReport[] = [];
+        const matchedSections = new Set<ExtractedDiagnosticReport>();
+        for (const section of pageData.diagnosticSections ?? []) {
+          const matchingSections = previousPageSections.filter((candidate) =>
+            !matchedSections.has(candidate) &&
+            (!candidate.reportType || !section.reportType || candidate.reportType === section.reportType) &&
+            (!candidate.reportDate || !section.reportDate || candidate.reportDate === section.reportDate) &&
+            (!candidate.facilityName || !section.facilityName || candidate.facilityName.toLowerCase() === section.facilityName.toLowerCase()));
+          const previous = section.continuesPreviousPage && matchingSections.length === 1 ? matchingSections[0] : undefined;
+          if (previous) {
+            matchedSections.add(previous);
+            previous.reportType ||= section.reportType;
+            previous.reportDate ||= section.reportDate;
+            previous.facilityName ||= section.facilityName;
+            previous.keyFindings = [...new Set([...previous.keyFindings, ...section.keyFindings])];
+            previous.impression = [...new Set([previous.impression, section.impression].filter(Boolean))].join("\n");
+            currentPageSections.push(previous);
+          } else {
+            aggregated.diagnosticSections.push(section);
+            currentPageSections.push(section);
+          }
+        }
+        previousPageSections = currentPageSections;
 
         if (Array.isArray(pageData.markers)) {
           for (const m of pageData.markers) {
@@ -577,12 +571,13 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       }
       aggregated.markers = merged;
 
+      setFailedPageCount(failedCount);
       if (failedCount > 0) {
         toast.warning(`${failedCount} page(s) couldn't be read. Results may be incomplete.`);
       }
 
-      if (aggregated.markers.length === 0) {
-        toast.error("Couldn't read any markers from the report. Try a clearer scan.");
+      if (aggregated.markers.length === 0 && aggregated.diagnosticSections.length === 0) {
+        toast.error("Couldn't read any lab or diagnostic findings. Try a clearer scan.");
         return;
       }
 
@@ -595,16 +590,16 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       });
 
       // Step 4: generate overall summary from sorted markers
-      aggregated.summary = buildLocalSummary(aggregated.markers);
+      aggregated.summary = aggregated.markers.length ? buildLocalSummary(aggregated.markers) : "";
 
       // Step 5: render extraction immediately so the user sees results
       // without waiting on the holistic summary call.
-      initializeLabReview(aggregated);
-      if (aggregated.patient_name) autoSelectMemberFromReport(aggregated.patient_name);
+      initializeCombinedReview(aggregated);
 
       const abnormal = aggregated.markers.filter((m) => m.status !== "normal").length;
       if (abnormal > 0) toast.warning(`${abnormal} marker(s) need attention`);
-      else toast.success(`All ${aggregated.markers.length} markers look normal!`);
+      else toast.success("Report ready for review.");
+      if (!aggregated.markers.length) return;
 
       // Step 6: holistic patient_summary — one final Gemini call that sees
       // ALL markers across pages, so it can group findings by body system
@@ -619,7 +614,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           body: JSON.stringify({
             mode: "summary",
             locale,
-            memberId: selectedMemberId || undefined,
+            memberId: selectedMemberId,
             markers: aggregated.markers.map((m) => ({
               name: m.name,
               value: m.value,
@@ -658,6 +653,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setPreviewUrl(null);
     setInsights(null);
     setReview(null);
+    setDiagnosticSections([]);
+    setFailedPageCount(0);
     setHasMarkerEdits(false);
     setPendingRecord(null);
     setImageBlob(null);
@@ -667,89 +664,99 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setSaving(false);
   };
 
-  // Keep the existing local record flow and save the original file with the
-  // reviewed biomarkers using the same record ID on the authenticated server.
+  // Upload once and submit every reviewed section together using stable record IDs.
   async function saveReviewedReport() {
     const selectedMember = members.find((member) => member.id === selectedMemberId);
-    if (!selectedMember || !selectedMemberId || !insights || !review || saving || isAnalyzing || requestedViewer) return;
-    const parsed = reviewedLabReportSchema.safeParse({
+    if (!selectedMember || !imageBlob || !insights || !review || saving || isAnalyzing || requestedViewer) return;
+
+    const parsedLab = review.markers.length ? reviewedLabReportSchema.safeParse({
       ...review,
       patientName: insights.patient_name || "",
       summary: hasMarkerEdits ? "" : insights.summary || "",
       patientSummary: hasMarkerEdits ? "" : insights.patient_summary || "",
       urgentAttention: hasMarkerEdits ? [] : insights.urgent_attention || [],
-    });
-    if (!parsed.success) {
-      toast.error("Enter a valid report date and a name and result for every marker.");
+    }) : null;
+    if (parsedLab && !parsedLab.success) {
+      toast.error("Enter a valid lab report date and a name and result for every marker.");
       return;
     }
+    const report = parsedLab?.data;
+    const confirmedDiagnostics = [];
+    for (const section of diagnosticSections) {
+      const parsed = diagnosticReportSchema.safeParse({
+        ...section,
+        keyFindings: section.findingsText.split("\n").map((line) => line.trim()).filter(Boolean),
+      });
+      if (!parsed.success) {
+        toast.error("Check each diagnostic report date and findings before saving.");
+        return;
+      }
+      confirmedDiagnostics.push({ healthRecordId: section.id, report: parsed.data });
+    }
+    if (!report && !confirmedDiagnostics.length) return;
 
     setSaving(true);
-    const report = parsed.data;
-    const recordFields = buildReviewedLabRecord(report);
     try {
       let recordId = pendingRecord?.id;
-      let createdLocally = pendingRecord?.createdLocally ?? false;
       if (!recordId) {
-        // Check server records as well as the owner's local cache for duplicates.
         const existingResponse = await fetch(`/api/members/${encodeURIComponent(selectedMemberId)}`, { cache: "no-store" });
         if (!existingResponse.ok) throw new Error("Couldn't load the member's records.");
         const result = await existingResponse.json() as { member: AccessibleMember; records: MemberHealthRecord[]; deletedRecordIds?: string[] };
         if (result.member.accessRole === "VIEWER") throw new Error("Forbidden");
-        const local = selectedMember.isShared ? [] : await db.records.where("member_id").equals(selectedMemberId).filter((record) => !record.is_deleted).toArray();
-        const existingRecords = [...result.records, ...local.filter((record) => !result.records.some((server) => server.id === record.id) && !result.deletedRecordIds?.includes(record.id))]
-          .filter((record) => record.type === "lab_report" && record.visit_date === report.reportDate
-            && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase());
-
-        // An identical local record can be retried if its cloud save failed.
-        const identicalRecord = existingRecords.find((record) => record.notes === recordFields.notes);
-        if (existingRecords.length && (!identicalRecord || result.records.some((record) => record.id === identicalRecord.id && record.fileKey))) {
-          toast.error("This lab report is already saved (same date and lab).");
-          return;
+        if (report) {
+          const recordFields = buildReviewedLabRecord(report);
+          const local = selectedMember.isShared ? [] : await db.records.where("member_id").equals(selectedMemberId).filter((record) => !record.is_deleted).toArray();
+          const existingRecords = [...result.records, ...local.filter((record) => !result.records.some((server) => server.id === record.id) && !result.deletedRecordIds?.includes(record.id))]
+            .filter((record) => record.type === "lab_report" && record.visit_date === report.reportDate
+              && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase());
+          const identicalRecord = existingRecords.find((record) => record.notes === recordFields.notes);
+          if (existingRecords.length && (!identicalRecord || result.records.some((record) => record.id === identicalRecord.id && record.fileKey))) {
+            toast.error("This lab report is already saved (same date and lab).");
+            return;
+          }
+          recordId = identicalRecord?.id ?? crypto.randomUUID();
+        } else {
+          recordId = confirmedDiagnostics[0].healthRecordId;
         }
-
-        recordId = identicalRecord?.id ?? (selectedMember.isShared ? crypto.randomUUID() : await addRecord({ member_id: selectedMemberId, ...recordFields }, imageBlob ? [imageBlob] : undefined));
-        createdLocally = !selectedMember.isShared && !identicalRecord;
-        setPendingRecord({ id: recordId, createdLocally });
+        setPendingRecord({ id: recordId });
       }
 
       let attachment = pendingAttachment;
       if (!attachment) {
-        if (!imageBlob) throw new Error("Choose the original report file.");
         attachment = await uploadOriginalMedicalFile(imageBlob, selectedMemberId, recordId);
         setPendingAttachment(attachment);
       }
       const response = await fetch("/api/lab-insights/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, attachment }),
+        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, diagnosticSections: confirmedDiagnostics, attachment }),
       });
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        toast.error(error.error || "Couldn't save biomarkers. Retry the save to finish syncing.");
-        return;
-      }
-
       const savedReport = await response.json();
-      const memberName = members.find((member) => member.id === selectedMemberId)?.name || "member";
+      if (!response.ok) throw new Error(savedReport.error || "Couldn't save the report. Please retry.");
+
+      // Refresh the owner's local lab cache only after the combined save succeeds.
       let savedVitals: string[] = [];
-      try {
-        // A repeated upload of a previously saved report must not add its vitals again.
-        if (!selectedMember.isShared && (createdLocally || !savedReport.previouslySaved)) {
-          savedVitals = await autoSaveVitalsFromMarkers(report.markers.map((marker) => ({
-            name: normalizeBiomarkerName(marker.canonicalName),
-            value: [marker.result, marker.unit].filter(Boolean).join(" "),
-          })), selectedMemberId, report.reportDate, addMetric);
+      if (report && !selectedMember.isShared) {
+        try {
+          if (savedReport.labRecord) {
+            const cachedRecord = await db.records.get(recordId);
+            await db.records.put({ ...cachedRecord, ...savedReport.labRecord });
+          }
+          if (!savedReport.previouslySaved) {
+            savedVitals = await autoSaveVitalsFromMarkers(report.markers.map((marker) => ({
+              name: normalizeBiomarkerName(marker.canonicalName),
+              value: [marker.result, marker.unit].filter(Boolean).join(" "),
+            })), selectedMemberId, report.reportDate, addMetric);
+          }
+        } catch (error) {
+          console.error("Lab cache or vitals save failed:", error);
+          toast.warning("Report saved. Some local data couldn't be refreshed.");
         }
-      } catch (error) {
-        console.error("Lab vitals save failed:", error);
-        toast.warning("Report and biomarkers saved. Some vitals couldn't be saved.");
       }
-      const vitalsMessage = savedVitals.length ? ` + ${savedVitals.join(", ")} added to Vitals` : "";
       setSaved(true);
       setTrendMemberId(selectedMemberId);
       setTrendRefreshCount((count) => count + 1);
-      toast.success(`Lab report and biomarkers saved for ${memberName}${vitalsMessage}`, {
+      toast.success(`Report saved for ${selectedMember.name}${savedVitals.length ? " + " + savedVitals.join(", ") + " added to Vitals" : ""}`, {
         action: { label: "View", onClick: () => router.push(`/family/${selectedMemberId}`) },
       });
     } catch (error) {
@@ -770,27 +777,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         {accessLoading && <p className="text-sm text-muted-foreground">Loading profile access…</p>}
         {accessError && <p className="text-sm text-destructive" role="alert">{accessError}</p>}
         {requestedViewer && <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">You have Viewer access to this profile. Its saved results and AI insights are available below.</p>}
-        {canUpload && !insights && !isAnalyzing && (
-          <fieldset className="space-y-2" disabled={diagnosticBusy}>
-            <legend className="text-sm font-semibold">Report type</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Button type="button" variant={reportMode === "lab" ? "default" : "outline"} aria-pressed={reportMode === "lab"} className="min-h-12 h-auto whitespace-normal" onClick={() => setReportMode("lab")}>Lab Blood/Urine Report</Button>
-              <Button type="button" variant={reportMode === "diagnostic" ? "default" : "outline"} aria-pressed={reportMode === "diagnostic"} className="min-h-12 h-auto whitespace-normal" onClick={() => setReportMode("diagnostic")}>Scan / Diagnostic Report (USG, ECG, Echo, X-Ray)</Button>
-            </div>
-          </fieldset>
-        )}
-        {reportMode === "diagnostic" && canUpload && <DiagnosticReportUpload
-          members={members} memberId={selectedMemberId} onMemberChange={setSelectedMemberId} onBusyChange={setDiagnosticBusy}
-        />}
-        {reportMode === "lab" && !insights && !isAnalyzing && canUpload && (
+        {!insights && !isAnalyzing && canUpload && (
           <>
             <Card className="bg-primary/5 border-primary/20">
               <CardContent className="py-3">
                 <div className="flex items-start gap-2">
                   <Info className="h-4 w-4 text-primary mt-0.5 shrink-0" />
                   <p className="text-sm text-muted-foreground">
-                    Upload your lab report and AI will explain every marker in simple language —
-                    what&apos;s normal, what needs attention, and what to do next.
+                    Upload a lab, scan or combined health checkup report. AI will identify lab results and written diagnostic findings for you to review.
                   </p>
                 </div>
               </CardContent>
@@ -799,22 +793,21 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
             <div className="space-y-1.5">
               <label htmlFor="lab-upload-member" className="text-sm font-medium">Upload for</label>
               <select id="lab-upload-member" className="w-full rounded-xl border bg-background px-3 py-2.5 text-sm" value={selectedMemberId || ""} onChange={(event) => setSelectedMemberId(event.target.value)}>
-                <option value="">Select after analysis</option>
+                <option value="">Select family member</option>
                 {members.map((member) => <option key={member.id} value={member.id}>{member.name}{member.isShared ? " (Co-Manager)" : ""}</option>)}
               </select>
             </div>
 
             <Card
-              className="cursor-pointer hover:border-primary transition-colors"
-              onClick={() => fileInputRef.current?.click()}
+              className="transition-colors"
             >
               <CardContent className="flex flex-col items-center py-12">
                 <div className="rounded-full bg-primary/10 p-6 mb-4">
                   <Upload className="h-10 w-10 text-primary" />
                 </div>
-                <h3 className="font-semibold text-lg mb-1">{t("lab.upload")}</h3>
+                <Button disabled={!selectedMemberId} onClick={() => fileInputRef.current?.click()}>+ Upload Report</Button>
                 <p className="text-sm text-muted-foreground text-center">
-                  {t("lab.upload_desc")}
+                  PDF or image
                 </p>
                 {selectedMemberId && <p className="mt-3 text-sm font-semibold text-primary">Uploading for {members.find((member) => member.id === selectedMemberId)?.name}</p>}
               </CardContent>
@@ -863,13 +856,13 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                 <p className="text-xs text-muted-foreground">
                   {pageProgress.stage === "rendering"
                     ? "Converting PDF to readable images..."
-                    : "Extracting every marker. This preserves accuracy."}
+                    : "Extracting lab markers and diagnostic findings."}
                 </p>
               </>
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">{t("lab.analyzing")}</p>
-                <p className="text-xs text-muted-foreground">Reading markers and checking ranges</p>
+                <p className="text-xs text-muted-foreground">Reading lab and diagnostic sections</p>
               </>
             )}
           </div>
@@ -890,15 +883,16 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                   <div>
                     <div className="flex items-center gap-2">
                       <FileText className="h-4 w-4 text-primary" />
-                      <h3 className="font-semibold">Lab Report Analysis</h3>
+                      <h3 className="font-semibold">Review Report</h3>
                     </div>
+                    {imageBlob && <p className="text-xs text-muted-foreground break-all">{imageBlob.name}</p>}
                     {insights.patient_name && (
                       <p className="text-sm text-muted-foreground">Patient: {insights.patient_name}</p>
                     )}
-                    {review.labName && (
+                    {review.markers.length > 0 && review.labName && (
                       <p className="text-xs text-muted-foreground">{review.labName}</p>
                     )}
-                    {review.reportDate && (
+                    {review.markers.length > 0 && review.reportDate && (
                       <p className="text-xs text-muted-foreground">Date: {review.reportDate}</p>
                     )}
                   </div>
@@ -906,10 +900,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
               </CardContent>
             </Card>
 
+            {failedPageCount > 0 && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              {failedPageCount} page(s) could not be read. Check the original report for missing findings before saving.
+            </p>}
+
             {/* Doctor's Note — AI-generated warm explanation, the headline
                 a patient reads first. Renders above urgent-attention so it
                 sets the tone before any red banner. */}
-            {!hasMarkerEdits && insights.patient_summary && (
+            {review.markers.length > 0 && !hasMarkerEdits && insights.patient_summary && (
               <Card className="border-primary/30 bg-primary/5">
                 <CardContent className="py-4">
                   <div className="flex items-center gap-2 mb-2">
@@ -926,7 +924,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
             )}
 
             {/* Urgent Attention */}
-            {!hasMarkerEdits && insights.urgent_attention && insights.urgent_attention.length > 0 && (
+            {review.markers.length > 0 && !hasMarkerEdits && insights.urgent_attention && insights.urgent_attention.length > 0 && (
               <Card className="border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950">
                 <CardContent className="py-3">
                   <div className="flex items-center gap-2 mb-2">
@@ -945,7 +943,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
             {/* One-line headline summary — kept as a quick stat strip below
                 the Doctor's Note. Hidden if patient_summary exists to avoid
                 redundancy. */}
-            {!hasMarkerEdits && insights.summary && !insights.patient_summary && (
+            {review.markers.length > 0 && !hasMarkerEdits && insights.summary && !insights.patient_summary && (
               <Card className="bg-muted/50">
                 <CardContent className="py-3">
                   <p className="text-sm">{insights.summary}</p>
@@ -971,7 +969,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
               </div>
             )}
 
-            {/* Review report metadata and the normalized results before saving. */}
+            {/* Review lab metadata and results only when markers were extracted. */}
+            {review.markers.length > 0 && <>
             <Card>
               <CardContent className="space-y-3 py-4">
                 <h3 className="font-semibold text-sm">{saved ? "Report details" : "Review report details"}</h3>
@@ -995,7 +994,10 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
             {/* Keep each printed name visible next to its editable canonical name. */}
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold">{saved ? "Biomarkers" : "Review biomarkers"} ({review.markers.length})</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">Lab Markers Found ({review.markers.length})</h3>
+                {!reviewLocked && diagnosticSections.length > 0 && <Button variant="ghost" size="sm" onClick={() => setReview({ ...review, markers: [] })}>Remove lab section</Button>}
+              </div>
               {hasMarkerEdits && <p className="text-xs text-muted-foreground">Edited results have no AI status or explanation. Check them against the printed reference ranges.</p>}
               {review.markers.map((marker, index) => ({ marker, index })).sort((a, b) => {
                 const rank: Record<string, number> = { critical: 0, high: 1, low: 2, normal: 3 };
@@ -1051,6 +1053,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
               })}
             </div>
 
+            </>}
+            <DiagnosticSectionsReview sections={diagnosticSections} locked={reviewLocked} onChange={setDiagnosticSections} />
+
             {/* ─── Save to Family Member ─────────────────────────── */}
             {!saved ? (
               <Card className="border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30">
@@ -1062,26 +1067,16 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                     </span>
                   </div>
 
-                  <Select disabled={reviewLocked} value={selectedMemberId} onValueChange={(v) => setSelectedMemberId(v || "")}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select family member" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {members.map((m) => (
-                        <SelectItem key={m.id} value={m.id}>
-                          {m.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <p className="text-sm">Save for <strong>{members.find((member) => member.id === selectedMemberId)?.name}</strong></p>
+                  <p className="text-xs text-muted-foreground">Each confirmed section will link to the same original file.</p>
 
                   {pendingRecord && !saving && (
-                    <p className="text-xs text-muted-foreground">Retry to finish saving the report and biomarkers.</p>
+                    <p className="text-xs text-muted-foreground">Retry to finish saving all reviewed report sections.</p>
                   )}
 
                   <Button
                     className="w-full"
-                    disabled={!selectedMemberId || !review.markers.length || !review.reportDate || saving || isAnalyzing}
+                    disabled={!canUpload || !selectedMemberId || (!review.markers.length && !diagnosticSections.length) || (review.markers.length > 0 && !review.reportDate) || diagnosticSections.some((section) => !section.reportDate) || saving || isAnalyzing}
                     onClick={saveReviewedReport}
                   >
                     {saving ? (
@@ -1104,7 +1099,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                   {/* Compare button — only when this member has 2+ saved
                       lab_reports (this one + at least one prior).
                       Hidden on the first-ever report (nothing to compare). */}
-                  {selectedMemberId && memberLabReportCount >= 2 && (
+                  {review.markers.length > 0 && selectedMemberId && memberLabReportCount >= 2 && (
                     <Button
                       variant="default"
                       size="sm"
@@ -1115,7 +1110,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                       Compare with Previous Report
                     </Button>
                   )}
-                  {selectedMemberId && memberLabReportCount === 1 && (
+                  {review.markers.length > 0 && selectedMemberId && memberLabReportCount === 1 && (
                     <p className="text-xs text-muted-foreground">
                       First report saved. Upload another report later to see
                       what improved or worsened over time.

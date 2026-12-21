@@ -56,6 +56,7 @@ interface GeminiOptions {
   systemInstruction?: string;
   /** Force JSON output from Gemini (responseMimeType: application/json) */
   jsonMode?: boolean;
+  requireCompleteResponse?: boolean;
 }
 
 // Log API usage to database (fire-and-forget)
@@ -144,7 +145,15 @@ export async function callGemini(
 
         if (response.ok) {
           const result = await response.json();
-          const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+          const candidate = result.candidates?.[0];
+          // A truncated combined extraction can silently omit an entire examination.
+          if (options.requireCompleteResponse && candidate?.finishReason !== "STOP") {
+            errors.push(`K${keyIndex + 1}/${model}: incomplete response (${candidate?.finishReason ?? "unknown"})`);
+            continue;
+          }
+          const text = candidate?.content?.parts
+            ?.filter((part: { thought?: boolean; text?: string }) => !part.thought && typeof part.text === "string")
+            .map((part: { text: string }) => part.text).join("");
           if (text) {
             // Log success
             logUsage({
