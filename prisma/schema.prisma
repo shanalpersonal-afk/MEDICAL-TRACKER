@@ -130,6 +130,10 @@ model HealthRecord {
   diagnosis      String?
   notes          String?
   image_urls     String[] @default([])
+  fileUrl        String?
+  fileKey        String?
+  fileName       String?
+  fileMimeType   String?
   raw_ocr_text   String?
   ai_extracted   Json?
   tags           String[] @default([])

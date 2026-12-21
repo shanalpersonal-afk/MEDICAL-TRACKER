@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db/prisma";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 
+import { uploadedMedicalFileSchema, verifyMedicalFileReceipt } from "@/app/api/uploadthing/medical-file";
+
 type Context = { params: Promise<{ id: string }> };
 const privateHeaders = { "Cache-Control": "private, no-store" };
 const courseTypeSchema = z.enum(["long_term", "short_term"]);
@@ -14,6 +16,7 @@ const visitDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) =
 const savePrescriptionSchema = z.object({
   id: z.string().uuid(),
   source: z.enum(["prescription", "manual"]),
+  attachment: uploadedMedicalFileSchema.optional(),
   doctorName: z.string().trim().max(240),
   visitDate: visitDateSchema,
   visitSummary: z.string().trim().max(10000),
@@ -74,7 +77,11 @@ export async function POST(request: NextRequest, { params }: Context) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
       if (!parsed.success) return NextResponse.json({ error: "Enter a valid visit date and at least one named medicine." }, { status: 400 });
-      const { id: recordId, source, doctorName, visitDate, visitSummary, medicines } = parsed.data;
+      const { id: recordId, source, doctorName, visitDate, visitSummary, medicines, attachment } = parsed.data;
+      const fileFields = attachment ? verifyMedicalFileReceipt(attachment, { userId: user.id, memberId: id, recordId }) : undefined;
+      if (attachment && (!fileFields || source !== "prescription")) {
+        return NextResponse.json({ error: "Invalid original file receipt." }, { status: 400 });
+      }
       const title = source === "prescription" ? "Prescription" : "Medicine entry";
       const reviewedMedicines = medicines.map((medicine) => ({
         name: medicine.name,
@@ -96,10 +103,11 @@ export async function POST(request: NextRequest, { params }: Context) {
           select: { name: true, dosage: true, frequency: true, duration: true, courseType: true, doctorName: true, prescribedDate: true },
         });
         const medicineSignatures = (rows: typeof savedMedicines) => rows.map((row) => JSON.stringify([row.name, row.dosage, row.frequency, row.duration, row.courseType, row.doctorName, row.prescribedDate])).sort();
-        if (existing.title !== title || existing.doctor_name !== (doctorName || null) || existing.visit_date !== visitDate || existing.notes !== (visitSummary || null) ||
+        if ((fileFields && existing.fileKey && existing.fileKey !== fileFields.fileKey) || existing.title !== title || existing.doctor_name !== (doctorName || null) || existing.visit_date !== visitDate || existing.notes !== (visitSummary || null) ||
             JSON.stringify(medicineSignatures(savedMedicines)) !== JSON.stringify(medicineSignatures(reviewedMedicines))) {
           return NextResponse.json({ error: "This prescription was already saved with different details. Reopen the profile to see the saved medicines." }, { status: 409 });
         }
+        if (fileFields && !existing.fileKey) await tx.healthRecord.update({ where: { id: recordId }, data: fileFields });
         return NextResponse.json({ healthRecordId: recordId }, { headers: privateHeaders });
       }
       await tx.healthRecord.create({ data: {
@@ -111,6 +119,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         visit_date: visitDate,
         notes: visitSummary || null,
         tags: ["member_medicines"],
+        ...fileFields,
       } });
       await tx.medicine.createMany({ data: reviewedMedicines.map((medicine) => ({
         record_id: recordId,

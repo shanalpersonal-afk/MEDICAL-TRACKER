@@ -29,7 +29,8 @@ import { db } from "@/lib/db/dexie";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { cn } from "@/lib/utils";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
-import { useAccessibleMember } from "../use-member-access";
+import { useAccessibleMember, type MemberHealthRecord } from "../use-member-access";
+import { MemberRecordCard } from "./member-record-card";
 import { ShareProfileDialog } from "./share-profile-dialog";
 import { SharedMemberProfile } from "./shared-member-profile";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
@@ -67,7 +68,10 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
   const member = localMember?.user_id === serverData.member.user_id ? localMember : serverData.member;
   const { deleteMember } = useMembers();
   const { records: localRecords, isLoading: recordsLoading } = useRecords(memberId);
-  const records = [...(localRecords || []), ...serverData.records.filter((record) => !(localRecords || []).some((local) => local.id === record.id))];
+  const records: MemberHealthRecord[] = [
+    ...serverData.records.map((record) => ({ ...(localRecords || []).find((local) => local.id === record.id), ...record })),
+    ...(localRecords || []).filter((local) => !serverData.records.some((record) => record.id === local.id) && !serverData.deletedRecordIds?.includes(local.id)),
+  ].sort((a, b) => (b.visit_date || b.created_at).localeCompare(a.visit_date || a.created_at));
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -104,7 +108,10 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         db.records.filter((r) => r.member_id === memberId && !r.is_deleted).toArray(),
         db.medicines.filter((m) => m.member_id === memberId && !m.is_deleted).toArray(),
       ]);
-      const memberRecords = [...localMemberRecords, ...serverData.records.filter((record) => !localMemberRecords.some((local) => local.id === record.id))];
+      const memberRecords = [
+        ...serverData.records.map((record) => ({ ...localMemberRecords.find((local) => local.id === record.id), ...record })),
+        ...localMemberRecords.filter((local) => !serverData.records.some((record) => record.id === local.id) && !serverData.deletedRecordIds?.includes(local.id)),
+      ];
       const medicines = [...localMedicines, ...serverData.medicines.filter((medicine) => !localMedicines.some((local) => local.id === medicine.id))];
       const report = {
         exportedAt: new Date().toISOString(),
@@ -223,7 +230,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         {/* Quick actions use the current member for both lab reports and home readings. */}
         <div className="mt-5 grid grid-cols-2 gap-2">
           <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950 transition-colors hover:bg-teal-200">
-            <Plus className="h-4 w-4 shrink-0" /> Upload Lab Report
+            <Plus className="h-4 w-4 shrink-0" /> Upload Lab / Scan
           </Link>
           <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
         </div>
@@ -285,7 +292,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
               .
             </p>
             <Link
-              href={`/records/${latestRecord.id}`}
+              href={serverData.records.some((record) => record.id === latestRecord.id) ? `#record-${latestRecord.id}` : `/records/${latestRecord.id}`}
               className="mt-2 inline-flex items-center gap-1 text-[11.5px] font-bold text-[#4A3B7A]"
             >
               Read full record <ArrowUpRight className="h-3 w-3" />
@@ -313,6 +320,8 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
             </div>
           </Link>
         )}
+
+        <h2 className="text-base font-bold">Records &amp; Timeline</h2>
 
         {/* Filter chips — plain-language + counts */}
         {!recordsLoading && (records || []).length > 0 && (
@@ -361,7 +370,9 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         ) : (
           <div className="space-y-2.5">
             {filteredRecords.map((record) => (
-              <RecordCard key={record.id} record={record} />
+              serverData.records.some((server) => server.id === record.id)
+                ? <MemberRecordCard key={record.id} record={record} canWrite reload={reload} owned hasLocalRecord={(localRecords || []).some((local) => local.id === record.id)} />
+                : <RecordCard key={record.id} record={record} />
             ))}
           </div>
         )}

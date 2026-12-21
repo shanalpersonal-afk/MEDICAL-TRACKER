@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole, memberAccessWhere, normalizeEmail, resolveMemberAccessRole } from "@/lib/auth/member-access";
 import { memberSchema } from "@/lib/utils/validators";
+import { deleteMedicalFiles } from "@/app/api/uploadthing/medical-file";
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -13,7 +14,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       where: { id, ...memberAccessWhere(user.id, user.email) },
       include: {
         member_access: { where: { sharedWithEmail: normalizeEmail(user.email) }, select: { role: true } },
-        records: { where: { is_deleted: false }, orderBy: [{ visit_date: "desc" }, { created_at: "desc" }] },
+        records: { orderBy: [{ visit_date: "desc" }, { created_at: "desc" }] },
         medicines: { where: { is_deleted: false } },
         user: { select: { name: true } },
       },
@@ -23,7 +24,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const accessRole = resolveMemberAccessRole(user.id, { ...profile, member_access });
     return NextResponse.json({
       member: { ...profile, accessRole, isShared: accessRole !== "OWNER", sharedByName: accessRole !== "OWNER" ? owner.name : null },
-      records,
+      records: records.filter((record) => !record.is_deleted),
+      deletedRecordIds: accessRole === "OWNER" ? records.filter((record) => record.is_deleted).map((record) => record.id) : [],
       medicines,
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
@@ -75,6 +77,10 @@ export async function DELETE(
 
       // Remove children before their parent rows to respect foreign keys.
       const where = { member_id: id };
+      const attachedRecords = await tx.healthRecord.findMany({
+        where: { ...where, fileKey: { not: null } },
+        select: { fileKey: true },
+      });
       await tx.reminderLog.deleteMany({ where: { reminder: where } });
       await tx.shareAccessLog.deleteMany({ where: { share_link: where } });
       await tx.medicine.deleteMany({ where });
@@ -85,8 +91,10 @@ export async function DELETE(
       await tx.careHomeShare.deleteMany({ where });
       await tx.healthRecord.deleteMany({ where });
       await tx.member.delete({ where: { id } });
+      const fileKeys = attachedRecords.flatMap((record) => record.fileKey ? [record.fileKey] : []);
+      if (fileKeys.length) await deleteMedicalFiles(fileKeys);
       return NextResponse.json({ success: true });
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable", timeout: 20000 });
   } catch (err) {
     console.error("[member/delete] unexpected:", err);
     return NextResponse.json(

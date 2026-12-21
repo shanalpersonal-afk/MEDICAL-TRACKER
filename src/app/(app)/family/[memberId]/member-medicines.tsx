@@ -8,6 +8,9 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { extractMemberPrescription, getLocalPrescriptionDate, type ReviewedPrescription, type ReviewedPrescriptionMedicine } from "@/lib/ai/extract-prescription";
 
+import { uploadOriginalMedicalFile, validateMedicalFile } from "../../lab-insights/upload-original-file";
+import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
+
 type SavedMedicine = ReviewedPrescriptionMedicine & {
   id: string;
   healthRecordId: string | null;
@@ -39,6 +42,8 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [originalFile, setOriginalFile] = useState<File | null>(null);
+  const [attachment, setAttachment] = useState<UploadedMedicalFile | null>(null);
   const [review, setReview] = useState<PrescriptionReview | null>(null);
   const [reviewNotice, setReviewNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -74,7 +79,10 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
     setExtracting(true);
     setReviewNotice("");
     try {
+      validateMedicalFile(file);
       const prescription = await extractMemberPrescription(memberId, file);
+      setOriginalFile(file);
+      setAttachment(null);
       if (!prescription.medicines.length) setReviewNotice("No readable medicines were found. Enter the medicines manually or try a clearer prescription.");
       setReview(createPrescriptionReview("prescription", prescription));
     } catch (error) {
@@ -93,13 +101,21 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
     if (!review || busy || !canWrite) return;
     setBusy(true);
     try {
+      let uploadedFile = attachment;
+      if (review.source === "prescription" && !uploadedFile) {
+        if (!originalFile) throw new Error("Choose the original prescription file.");
+        uploadedFile = await uploadOriginalMedicalFile(originalFile, memberId, review.id);
+        setAttachment(uploadedFile);
+      }
       const response = await fetch(endpoint, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(review),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...review, attachment: uploadedFile ?? undefined }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Couldn't save medicines.");
       toast.success("Medicines saved");
       setReview(null);
+      setAttachment(null);
+      setOriginalFile(null);
       setRevision((value) => value + 1);
       onSaved();
     } catch (error) {
@@ -169,7 +185,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         if (file) void uploadPrescription(file);
       }} />
       <Button className="min-h-11" disabled={extracting || busy || !!review} onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" /> {extracting ? "Reading prescription…" : "+ Upload Prescription"}</Button>
-      <Button variant="outline" className="min-h-11" disabled={extracting || busy || !!review} onClick={() => { setReviewNotice(""); setReview(createPrescriptionReview("manual")); }}><Plus className="h-4 w-4" /> Add Medicine</Button>
+      <Button variant="outline" className="min-h-11" disabled={extracting || busy || !!review} onClick={() => { setReviewNotice(""); setAttachment(null); setOriginalFile(null); setReview(createPrescriptionReview("manual")); }}><Plus className="h-4 w-4" /> Add Medicine</Button>
     </div>}
     {/* Review the visit and confirm the treatment course for each medicine. */}
     {canWrite && review && <form onSubmit={saveReviewedPrescription} className="rounded-xl border bg-muted/30 p-3 space-y-3">
@@ -201,7 +217,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         <Button type="button" variant="outline" className="w-full" disabled={review.medicines.length >= 100} onClick={() => setReview({ ...review, medicines: [...review.medicines, emptyMedicine()] })}><Plus className="h-4 w-4" /> Add another medicine</Button>
         <div className="flex gap-2">
           <Button type="submit" className="flex-1" disabled={busy}>{busy ? "Saving…" : "Save medicines"}</Button>
-          <Button type="button" variant="outline" onClick={() => setReview(null)}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={() => { setReview(null); setAttachment(null); setOriginalFile(null); }}>Cancel</Button>
         </div>
       </fieldset>
     </form>}

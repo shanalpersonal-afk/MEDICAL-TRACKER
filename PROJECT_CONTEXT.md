@@ -4,11 +4,11 @@
 
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust), 2 (Home Vitals), and 3 (Prescription Upload and Medicine Management) are implemented. Version 0.1.0 is ready for additive Neon schema sync, family testing and GitHub/Vercel deployment.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust), 2 (Home Vitals), 3 (Prescription Upload and Medicine Management), and 4 (Original Medical Files and Scan / Diagnostic Reports) are implemented. Version 0.1.0 passes typecheck and is ready for additive Neon schema sync, UploadThing configuration, family testing and GitHub/Vercel deployment.
 
 ## Technology
 
-Next.js 16.1.7, React 19.2.3, TypeScript, Prisma 6.19.2, PostgreSQL (Neon), and Auth.js (`next-auth` 5.0.0-beta.32). Auth.js uses JWT sessions and the existing Prisma User table. Google Gemini supports AI, Tesseract.js supports OCR, pdfjs-dist supports PDF processing, and Recharts 3.11.3 supports biomarker trend charts.
+Next.js 16.1.7, React 19.2.3, TypeScript, Prisma 6.19.2, PostgreSQL (Neon), and Auth.js (`next-auth` 5.0.0-beta.32). Auth.js uses JWT sessions and the existing Prisma User table. Google Gemini supports AI, Tesseract.js supports OCR, pdfjs-dist supports PDF processing, Recharts 3.11.3 supports biomarker trend charts, and UploadThing stores original medical PDFs and images.
 
 Dexie handles browser storage, Zustand handles app state, Zod validates data, and jsPDF creates PDFs. The Supabase packages `@supabase/ssr` and `@supabase/supabase-js` remain listed as legacy dependencies pending cleanup.
 
@@ -17,6 +17,7 @@ Dexie handles browser storage, Zustand handles app state, Zod validates data, an
 - Google OAuth: `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_SECRET`.
 - Neon PostgreSQL: `DATABASE_URL`, `DIRECT_URL`.
 - AI: `GOOGLE_AI_API_KEY`.
+- Original medical files: `UPLOADTHING_TOKEN` (server-side UploadThing SDK token).
 - Admin access (optional): `ADMIN_EMAILS`.
 - Legacy Supabase environment names: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`. Migrated database routes use the Neon connection instead. No environment files were edited.
 
@@ -65,8 +66,7 @@ Old email/password and OTP endpoints return a retired-flow response. The old Sup
 
 - Apply the additive Prisma schema changes to Neon using a reviewed migration before testing. The local Prisma client was regenerated; no database schema or data was changed remotely in this step.
 - If existing data is needed, transfer it from Supabase to Neon preserving user, family, member, and dependent record IDs. Include existing care-home records and admin overrides. Test Google login/logout, returning users, account switching, onboarding, family membership, push/pull sync, member deletion, resident bulk import, and public share access locally.
-- Inventory PDF/image storage and existing stored URLs during the storage upgrade. No Supabase bucket calls were found in the scoped source scan.
-- Continue with PDF storage and lab biomarker trend upgrades after local integration testing.
+- Complete live testing of the UploadThing original-file and diagnostic report flows described in Release 4. Existing local-only attachments remain available through their legacy paths.
 
 ## Auth test update (version 0.1.0)
 
@@ -359,3 +359,36 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0. Prisma Client generation passed. `npm run typecheck` passed. Ready for `npx prisma db push` and testing. No Neon schema push, reset, or data changes were performed. Live browser PDF rendering, Gemini extraction and Neon persistence are pending. Legacy sync, local storage and general record detail screens were outside the requested scan scope, so their integration with these server-backed medicines needs verification during deployment testing.
 - Next steps: Run `npx prisma db push` to sync the additive schema to Neon, deploy to Vercel, and test uploading a JPG/PNG prescription and a multi-page PDF. Verify the review step, missing dates, empty extraction, manual entry, saved visit history, long-term stopping and deletion, collapsed short-term visits, and OWNER/EDITOR/VIEWER access with separate accounts.
+
+## Release 4 Original Medical Files and Scan / Diagnostic Reports (version 0.1.0)
+
+- Installed `uploadthing` 7.7.4 and `@uploadthing/react` 7.3.3. The UploadThing route reads the server-side `UPLOADTHING_TOKEN` through the SDK. The route accepts one original PDF up to 16 MB or one image up to 8 MB. Upload initiation checks the Auth.js session and returns 401 for unauthenticated requests. The file router middleware checks `getMemberAccessRole` and allows OWNER and EDITOR uploads, with 403 for VIEWER or inaccessible members. UploadThing verifies its own callback signatures. The upload callback signs the file metadata for the authenticated uploader, member and intended HealthRecord ID. Save routes validate this receipt before persisting it.
+- Lab Report and Prescription review saves now upload the original file to UploadThing and persist the four attachment fields on the existing HealthRecord. Lab biomarker rows still save in the existing transaction, and the owner's existing local record flow and automatic vital extraction are retained. Prescription saves still create the reviewed medicines and visit record together. Manual medicine entry does not require an attachment. The current review retains completed upload metadata for save retries.
+- Lab Insights now offers **Lab Blood/Urine Report** and **Scan / Diagnostic Report (USG, ECG, Echo, X-Ray)**. Owned and Co-Manager profiles open the same mode selector with their member preselected. The diagnostic flow reuses the existing PDF page renderer, or compresses a single image, and submits each page to the member-authorized Gemini extraction route using the configured live vision models. It merges printed report type, date, facility, key findings and impression for an editable review. Supported report types include Ultrasound, ECG, Echocardiogram, X-Ray, CT/MRI and Other diagnostic report. Missing dates require entry in review. The existing PDF page limit is retained, with the full original PDF stored. Diagnostic records use the compatible HealthRecord type `other`, a `diagnostic_report` tag and structured `diagnostic_report_v1` notes so existing record type consumers remain compatible. Diagnostic report saves do not create biomarker rows.
+- Owned and shared member profiles show Records & Timeline with the report type badge, date, report findings/impression, and **View Original File** when a file URL is present. The button opens a new tab with `rel="noopener noreferrer"`. The record GET route checks active member access before redirecting to a five-minute signed UploadThing URL. OWNER, EDITOR and VIEWER can view the file. Owners and Co-Managers can delete records, with `UTApi.deleteFiles` removing the stored original and the record attachment fields cleared after successful storage deletion. Owned member deletion also removes associated UploadThing files. The owner timeline uses server attachment values and filters server-deleted record IDs out of the local cache display.
+- Privacy configuration: medical uploads explicitly request UploadThing's private ACL. In the UploadThing dashboard, enable **Allow Overriding ACL** under Regions and ACL so the route can request private files. Set the app's default ACL to private as well. See [UploadThing access controls](https://docs.uploadthing.com/concepts/regions-acl) and [signed file URLs](https://docs.uploadthing.com/working-with-files).
+- Database changes are additive. `HealthRecord` gains four nullable String fields: `fileUrl`, `fileKey`, `fileName`, and `fileMimeType`. Existing records remain readable with null attachment fields, and the existing HealthRecord, BiomarkerReading, Medicine and MemberAccess relationships are preserved.
+
+| File | New or modified functions, routes, schema and UI |
+| --- | --- |
+| `package.json`, `package-lock.json` | UploadThing SDK and React dependency installation |
+| `prisma/schema.prisma` | HealthRecord `fileUrl`, `fileKey`, `fileName`, `fileMimeType` |
+| `src/app/api/uploadthing/core.ts`, `route.ts` | `medicalFileRouter.medicalReport`, authenticated middleware, storage callback, `GET` and `POST` at /api/uploadthing |
+| `src/app/api/uploadthing/medical-file.ts` | `uploadedMedicalFileSchema`, `createMedicalFileReceipt`, `verifyMedicalFileReceipt`, `getMedicalFileViewUrl`, `deleteMedicalFiles` |
+| `src/app/api/lab-insights/save/route.ts` | `POST` validates and persists the original file with the reviewed lab report and BiomarkerReading rows |
+| `src/app/api/lab-insights/diagnostic/route.ts`, `diagnostic-report.ts` | `POST` at /api/lab-insights/diagnostic, diagnostic extraction prompt, report types and validation schemas |
+| `src/app/api/lab-insights/diagnostic/save/route.ts` | `POST` at /api/lab-insights/diagnostic/save, member-authorized reviewed record persistence |
+| `src/app/api/members/[id]/medicines/route.ts` | `POST` and `savePrescriptionSchema` persist the original prescription attachment |
+| `src/app/api/members/[id]/records/[recordId]/route.ts` | `GET?original=1` for authenticated original viewing, `DELETE` for storage cleanup |
+| `src/app/api/members/[id]/route.ts` | `GET` exposes attachment fields and deleted record IDs, `DELETE` cleans up member originals |
+| `src/app/(app)/lab-insights/page.tsx` | `LabInsightsForm`, `saveReviewedReport`, upload mode selector |
+| `src/app/(app)/lab-insights/upload-original-file.ts` | `validateMedicalFile`, `uploadOriginalMedicalFile`, shared `compressDataUrl` |
+| `src/app/(app)/lab-insights/diagnostic-report-upload.tsx` | `DiagnosticReportUpload`, `readDiagnosticReport`, `extractDiagnosticPage`, `saveDiagnosticReport` |
+| `src/app/(app)/family/use-member-access.ts` | `MemberHealthRecord` attachment metadata and deleted record IDs |
+| `src/app/(app)/family/[memberId]/page.tsx`, `shared-member-profile.tsx` | `OwnedMemberDetail`, `SharedMemberProfile` report upload and Records & Timeline integration |
+| `src/app/(app)/family/[memberId]/member-record-card.tsx` | `MemberRecordCard`, `readDiagnosticDetails`, `changeRecord`, type badges and original-file viewing |
+| `src/app/(app)/family/[memberId]/member-medicines.tsx` | `uploadPrescription`, `saveReviewedPrescription` retain and upload the original file |
+
+- Status: Version 0.1.0, Release 4 implemented. `npx prisma generate` succeeded. `npm run typecheck` passed after resolving the initial TypeScript errors. Ready for `npx prisma db push` and testing. The first npm installation attempt failed with registry DNS networking restrictions; the authorized network retry succeeded. npm reported 67 dependency audit findings (1 low, 29 moderate, 33 high, 4 critical). No database schema push, destructive database operation or environment file edit was performed.
+- Scope and verification: Live UploadThing upload, callback, private-file access, deletion, Gemini extraction, browser and Neon tests remain pending. The existing Gemini model configuration was reused. Legacy general record pages and the sync implementation are outside the authorized scan scope. Their deletion paths and cross-device cache behavior still need integration verification. If a storage upload completes but its unsaved review is abandoned, the uploaded file can remain unreferenced and may need storage cleanup.
+- Next steps: Run `npx prisma db push` to sync the additive fields to Neon. Enable the private ACL override in UploadThing, configure `UPLOADTHING_TOKEN` on Vercel, and deploy. Test a USG or ECG PDF, a Lab PDF and a prescription image/PDF. Verify extraction, edited date/facility/findings/impression, saving, biomarker trends, Home Vitals, medicines, original viewing in a new tab for OWNER/EDITOR/VIEWER, 401 and 403 upload responses, and record deletion and file cleanup. Test on separate accounts and mobile browsers, including a multi-page report and a failed save retry.

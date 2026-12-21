@@ -12,6 +12,13 @@ export type AccessibleMember = Member & {
   sharedByName: string | null;
 };
 
+export type MemberHealthRecord = HealthRecord & {
+  fileUrl?: string | null;
+  fileKey?: string | null;
+  fileName?: string | null;
+  fileMimeType?: string | null;
+};
+
 // Keep shared profiles in memory so a revoked grant is checked again when opened.
 export function useAccessibleMembers() {
   const [data, setData] = useState<{ userId: string; members: AccessibleMember[] } | null>(null);
@@ -54,7 +61,7 @@ export function useAccessibleMembers() {
 }
 
 export function useAccessibleMember(memberId: string) {
-  const [data, setData] = useState<{ member: AccessibleMember; records: HealthRecord[]; medicines: Medicine[] } | null>(null);
+  const [data, setData] = useState<{ member: AccessibleMember; records: MemberHealthRecord[]; deletedRecordIds?: string[]; medicines: Medicine[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);

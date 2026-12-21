@@ -48,7 +48,10 @@ import { toast } from "sonner";
 import { TrendsAndAIInsights } from "./trends-and-ai-insights";
 import { useAccessibleMembers } from "../family/use-member-access";
 import type { AccessibleMember } from "../family/use-member-access";
-import type { HealthRecord } from "@/lib/db/schema";
+import type { MemberHealthRecord } from "../family/use-member-access";
+import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
+import { compressDataUrl, uploadOriginalMedicalFile, validateMedicalFile } from "./upload-original-file";
+import { DiagnosticReportUpload } from "./diagnostic-report-upload";
 
 /**
  * Extract vitals (BP, sugar, temperature, SpO2) from lab markers
@@ -195,6 +198,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   const { addRecord } = useRecords();
   const { addMetric } = useHealthMetrics();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [reportMode, setReportMode] = useState<"lab" | "diagnostic">("lab");
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [pendingAttachment, setPendingAttachment] = useState<UploadedMedicalFile | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBlob, setImageBlob] = useState<File | null>(null);
@@ -260,6 +266,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     const file = e.target.files?.[0];
     if (!file || !canUpload) return;
 
+    e.target.value = "";
+    try {
+      validateMedicalFile(file);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Choose a valid report file.");
+      return;
+    }
+    setPendingAttachment(null);
     setImageBlob(file);
     setSaved(false);
     setInsights(null);
@@ -647,13 +661,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setHasMarkerEdits(false);
     setPendingRecord(null);
     setImageBlob(null);
+    setPendingAttachment(null);
     setSelectedMemberId(null);
     setSaved(false);
     setSaving(false);
   };
 
-  // Keep the existing local record and attachment flow, then persist the
-  // reviewed biomarkers with the same record ID on the authenticated server.
+  // Keep the existing local record flow and save the original file with the
+  // reviewed biomarkers using the same record ID on the authenticated server.
   async function saveReviewedReport() {
     const selectedMember = members.find((member) => member.id === selectedMemberId);
     if (!selectedMember || !selectedMemberId || !insights || !review || saving || isAnalyzing || requestedViewer) return;
@@ -676,38 +691,38 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       let recordId = pendingRecord?.id;
       let createdLocally = pendingRecord?.createdLocally ?? false;
       if (!recordId) {
-        // Shared records are read from the server and are never copied into the local sync cache.
-        const existingRecords = selectedMember.isShared ? await (async () => {
-          const response = await fetch(`/api/members/${encodeURIComponent(selectedMemberId)}`, { cache: "no-store" });
-          if (!response.ok) throw new Error("Couldn't load the shared profile.");
-          const result = await response.json() as { member: AccessibleMember; records: HealthRecord[] };
-          if (result.member.accessRole !== "EDITOR") throw new Error("Forbidden");
-          return result.records.filter((record) => record.type === "lab_report" && record.visit_date === report.reportDate && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase());
-        })() : await db.records
-          .where("member_id")
-          .equals(selectedMemberId)
-          .filter((record) => !record.is_deleted && record.type === "lab_report"
-            && record.visit_date === report.reportDate
-            && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase())
-          .toArray();
+        // Check server records as well as the owner's local cache for duplicates.
+        const existingResponse = await fetch(`/api/members/${encodeURIComponent(selectedMemberId)}`, { cache: "no-store" });
+        if (!existingResponse.ok) throw new Error("Couldn't load the member's records.");
+        const result = await existingResponse.json() as { member: AccessibleMember; records: MemberHealthRecord[]; deletedRecordIds?: string[] };
+        if (result.member.accessRole === "VIEWER") throw new Error("Forbidden");
+        const local = selectedMember.isShared ? [] : await db.records.where("member_id").equals(selectedMemberId).filter((record) => !record.is_deleted).toArray();
+        const existingRecords = [...result.records, ...local.filter((record) => !result.records.some((server) => server.id === record.id) && !result.deletedRecordIds?.includes(record.id))]
+          .filter((record) => record.type === "lab_report" && record.visit_date === report.reportDate
+            && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase());
 
         // An identical local record can be retried if its cloud save failed.
         const identicalRecord = existingRecords.find((record) => record.notes === recordFields.notes);
-        if (existingRecords.length && !identicalRecord) {
+        if (existingRecords.length && (!identicalRecord || result.records.some((record) => record.id === identicalRecord.id && record.fileKey))) {
           toast.error("This lab report is already saved (same date and lab).");
           return;
         }
 
-        const images = imageBlob ? [imageBlob] : undefined;
-        recordId = identicalRecord?.id ?? (selectedMember.isShared ? crypto.randomUUID() : await addRecord({ member_id: selectedMemberId, ...recordFields }, images));
+        recordId = identicalRecord?.id ?? (selectedMember.isShared ? crypto.randomUUID() : await addRecord({ member_id: selectedMemberId, ...recordFields }, imageBlob ? [imageBlob] : undefined));
         createdLocally = !selectedMember.isShared && !identicalRecord;
         setPendingRecord({ id: recordId, createdLocally });
       }
 
+      let attachment = pendingAttachment;
+      if (!attachment) {
+        if (!imageBlob) throw new Error("Choose the original report file.");
+        attachment = await uploadOriginalMedicalFile(imageBlob, selectedMemberId, recordId);
+        setPendingAttachment(attachment);
+      }
       const response = await fetch("/api/lab-insights/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report }),
+        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, attachment }),
       });
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
@@ -735,11 +750,11 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       setTrendMemberId(selectedMemberId);
       setTrendRefreshCount((count) => count + 1);
       toast.success(`Lab report and biomarkers saved for ${memberName}${vitalsMessage}`, {
-        action: { label: "View", onClick: () => router.push(selectedMember.isShared ? `/family/${selectedMemberId}` : `/records/${recordId}`) },
+        action: { label: "View", onClick: () => router.push(`/family/${selectedMemberId}`) },
       });
     } catch (error) {
       console.error("Save failed:", error);
-      toast.error("Failed to save report. Try again.");
+      toast.error(error instanceof Error ? error.message : "Failed to save report. Try again.");
     } finally {
       setSaving(false);
     }
@@ -755,7 +770,19 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         {accessLoading && <p className="text-sm text-muted-foreground">Loading profile access…</p>}
         {accessError && <p className="text-sm text-destructive" role="alert">{accessError}</p>}
         {requestedViewer && <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">You have Viewer access to this profile. Its saved results and AI insights are available below.</p>}
-        {!insights && !isAnalyzing && canUpload && (
+        {canUpload && !insights && !isAnalyzing && (
+          <fieldset className="space-y-2" disabled={diagnosticBusy}>
+            <legend className="text-sm font-semibold">Report type</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button type="button" variant={reportMode === "lab" ? "default" : "outline"} aria-pressed={reportMode === "lab"} className="min-h-12 h-auto whitespace-normal" onClick={() => setReportMode("lab")}>Lab Blood/Urine Report</Button>
+              <Button type="button" variant={reportMode === "diagnostic" ? "default" : "outline"} aria-pressed={reportMode === "diagnostic"} className="min-h-12 h-auto whitespace-normal" onClick={() => setReportMode("diagnostic")}>Scan / Diagnostic Report (USG, ECG, Echo, X-Ray)</Button>
+            </div>
+          </fieldset>
+        )}
+        {reportMode === "diagnostic" && canUpload && <DiagnosticReportUpload
+          members={members} memberId={selectedMemberId} onMemberChange={setSelectedMemberId} onBusyChange={setDiagnosticBusy}
+        />}
+        {reportMode === "lab" && !insights && !isAnalyzing && canUpload && (
           <>
             <Card className="bg-primary/5 border-primary/20">
               <CardContent className="py-3">
@@ -1060,7 +1087,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                     {saving ? (
                       <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</>
                     ) : (
-                      <><Save className="h-4 w-4 mr-2" />{pendingRecord ? "Retry biomarker save" : "Save to Records"}</>
+                      <><Save className="h-4 w-4 mr-2" />{pendingRecord ? "Retry report save" : "Save to Records"}</>
                     )}
                   </Button>
                 </CardContent>
@@ -1139,29 +1166,3 @@ function buildLocalSummary(markers: LabMarker[]): string {
   return parts.join(" ");
 }
 
-function compressDataUrl(
-  dataUrl: string,
-  maxDimension: number,
-  quality: number
-): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      let { width, height } = img;
-      if (width > maxDimension || height > maxDimension) {
-        const ratio = Math.min(maxDimension / width, maxDimension / height);
-        width = Math.round(width * ratio);
-        height = Math.round(height * ratio);
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) { resolve(dataUrl); return; }
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", quality));
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
-  });
-}
