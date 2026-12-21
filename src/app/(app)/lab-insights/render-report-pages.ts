@@ -1,27 +1,72 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import type { PageFailureReason } from "@/app/api/lab-insights/extraction-meta";
 
-export type RenderedReportPage = { pageNum: number; totalPages: number; dataUrl: string };
+export type PreparedReportPage = { pageNum: number; totalPages: number } & (
+  { kind: "text"; text: string } | { kind: "image"; dataUrl: string }
+);
 type RenderFailureReason = Extract<PageFailureReason, "Render timed out" | "Render failed">;
 
 const PAGE_RENDER_TIMEOUT_MS = 15_000;
+const MIN_PAGE_TEXT_LENGTH = 80;
+const SAME_ROW_TOLERANCE = 3;
 
-async function renderReportPageWithTimeout(document: PDFDocumentProxy, pageNum: number) {
+async function extractReportPageText(page: PDFPageProxy) {
+  const content = await page.getTextContent();
+  const items = content.items.flatMap((item) => {
+    if (!("str" in item) || !item.str.trim()) return [];
+    return [{ text: item.str, x: item.transform[4], y: item.transform[5], width: item.width }];
+  });
+  // PDF coordinates start at the bottom of the page. Group nearby baselines
+  // before sorting each row left to right to keep table cells together.
+  items.sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows: (typeof items)[] = [];
+  for (const item of items) {
+    const row = rows[rows.length - 1];
+    if (!row || Math.abs(row[0].y - item.y) > SAME_ROW_TOLERANCE) rows.push([item]);
+    else row.push(item);
+  }
+  return rows.map((row) => {
+    row.sort((a, b) => a.x - b.x);
+    return row.map((item, index) => {
+      if (!index) return item.text;
+      const previous = row[index - 1];
+      const gap = item.x - previous.x - previous.width;
+      // Keep adjacent text fragments together and separate distant table cells.
+      const separator = gap > 8 ? "\t" : gap > 0.5 ? " " : "";
+      return separator + item.text;
+    }).join("");
+  }).join("\n").trim();
+}
+
+async function prepareReportPageWithTimeout(document: PDFDocumentProxy, pageNum: number): Promise<PreparedReportPage> {
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let page: PDFPageProxy | undefined;
   let canvas: HTMLCanvasElement | undefined;
   let renderTask: RenderTask | undefined;
 
-  async function renderPage() {
+  async function preparePage(): Promise<PreparedReportPage> {
     page = await document.getPage(pageNum);
     // The worker may return a page after the timeout. Do not start a late render.
     if (timedOut) {
       page.cleanup();
       throw new Error("Render timed out");
     }
+    // Text first: use the PDF's text layer whenever it contains enough content.
+    let text = "";
+    try {
+      text = await extractReportPageText(page);
+    } catch (error) {
+      console.warn(`Could not read text on PDF page ${pageNum}:`, error);
+    }
+    if (timedOut) throw new Error("Render timed out");
+    if (text.length >= MIN_PAGE_TEXT_LENGTH) {
+      return { kind: "text", pageNum, totalPages: document.numPages, text };
+    }
+
+    // Image fallback: render a scanned or text-poor page as a compact JPEG.
     const originalViewport = page.getViewport({ scale: 1 });
-    const scale = Math.min(3, 2200 / Math.max(originalViewport.width, originalViewport.height));
+    const scale = Math.min(1.5, 1600 / Math.max(originalViewport.width, originalViewport.height));
     const viewport = page.getViewport({ scale });
     canvas = window.document.createElement("canvas");
     canvas.width = Math.ceil(viewport.width);
@@ -32,11 +77,11 @@ async function renderReportPageWithTimeout(document: PDFDocumentProxy, pageNum: 
     await renderTask.promise;
     if (timedOut) throw new Error("Render timed out");
 
-    let dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-    // Keep two images within the deployed API's request body limit.
+    let dataUrl = canvas.toDataURL("image/jpeg", 0.75);
+    // Keep each image well within the deployed API's request body limit.
     if (dataUrl.length > 1_900_000) dataUrl = canvas.toDataURL("image/jpeg", 0.65);
     if (dataUrl.length > 1_900_000) throw new Error("PDF page image is too large.");
-    return dataUrl;
+    return { kind: "image", pageNum, totalPages: document.numPages, dataUrl };
   }
 
   // Bound both page loading and rendering. Cancel a stuck render without waiting
@@ -48,7 +93,7 @@ async function renderReportPageWithTimeout(document: PDFDocumentProxy, pageNum: 
     }, PAGE_RENDER_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([renderPage(), timeout]);
+    return await Promise.race([preparePage(), timeout]);
   } finally {
     clearTimeout(timer);
     try {
@@ -65,10 +110,10 @@ async function renderReportPageWithTimeout(document: PDFDocumentProxy, pageNum: 
   }
 }
 
-// Render the complete PDF, or just the pages whose images could not be prepared.
-export async function renderCombinedReportPages(
+// Prepare the complete PDF, or just the failed pages that need to be read again.
+export async function prepareCombinedReportPages(
   file: File,
-  onPage: (page: RenderedReportPage) => Promise<void>,
+  onPage: (page: PreparedReportPage) => Promise<void>,
   onProgress: (pageNum: number, totalPages: number, completed: number, total: number) => void,
   onFailure: (pageNum: number, reason: RenderFailureReason) => void,
   pageNumbers?: number[],
@@ -89,8 +134,8 @@ export async function renderCombinedReportPages(
     for (const [index, pageNum] of pages.entries()) {
       onProgress(pageNum, document.numPages, index, pages.length);
       try {
-        const dataUrl = await renderReportPageWithTimeout(document, pageNum);
-        await onPage({ pageNum, totalPages: document.numPages, dataUrl });
+        const page = await prepareReportPageWithTimeout(document, pageNum);
+        await onPage(page);
       } catch (error) {
         const reason = error instanceof Error && error.message === "Render timed out" ? "Render timed out" : "Render failed";
         onFailure(pageNum, reason);

@@ -40,7 +40,7 @@ import { useAccessibleMembers } from "../family/use-member-access";
 import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
 import { compressDataUrl, uploadOriginalMedicalFile, validateMedicalFile } from "./upload-original-file";
 import { createDiagnosticReview, DiagnosticSectionsReview, type ReviewedDiagnosticSection } from "./diagnostic-report-upload";
-import { renderCombinedReportPages, type RenderedReportPage } from "./render-report-pages";
+import { prepareCombinedReportPages, type PreparedReportPage } from "./render-report-pages";
 import type { ExtractionMeta, PageFailureReason } from "@/app/api/lab-insights/extraction-meta";
 import type { DuplicateMode, ReportSaveSummary, SameDayCheck, SameDayDuplicates } from "@/lib/lab/overlap";
 import { diagnosticReportSchema, type ExtractedDiagnosticReport } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
@@ -181,77 +181,101 @@ function reviewMarkerKey(marker: LabMarker) {
 }
 
 const LAB_REQUEST_TIMEOUT_MS = 35_000;
-const PAGE_BATCH_RETRY_DELAY_MS = 2_500;
+const REPORT_EXTRACTION_TIMEOUT_MS = 65_000;
+const REPORT_REQUEST_DELAY_MS = 2_000;
+const REPORT_RATE_LIMIT_RETRY_DELAY_MS = 8_000;
+const TEXT_PAGES_PER_BATCH = 4;
 
-// Give each batch a single deadline, including its one short retry.
-// An aborted request immediately fails forward to the next batch.
-async function extractReportPagesWithRetry(pages: RenderedReportPage[], memberId: string, locale: string) {
+function createReportPageBatches(pages: PreparedReportPage[]) {
+  const orderedPages = [...pages].sort((a, b) => a.pageNum - b.pageNum);
+  const batches: PreparedReportPage[][] = [];
+  for (const page of orderedPages) {
+    const previousBatch = batches[batches.length - 1];
+    // Group text-rich pages into batches; send each scanned image on its own.
+    if (page.kind === "text" && previousBatch?.[0].kind === "text" && previousBatch.length < TEXT_PAGES_PER_BATCH) {
+      previousBatch.push(page);
+    } else {
+      batches.push([page]);
+    }
+  }
+  return batches;
+}
+
+function createReportPagePayload(pages: PreparedReportPage[]) {
+  const pagesText = pages.flatMap((page) =>
+    page.kind === "text" ? [{ pageNumber: page.pageNum, text: page.text }] : []);
+  if (pagesText.length) return { pagesText };
+  return {
+    images: pages.flatMap((page) =>
+      page.kind === "image" ? [{ pageNumber: page.pageNum, dataUrl: page.dataUrl }] : []),
+  };
+}
+
+function waitForReportRequestDelay(delayMs: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+}
+
+// Allow each attempt its own deadline, including time for the server response.
+// A rate-limited batch gets one retry after eight seconds.
+async function extractReportPagesWithRetry(pages: PreparedReportPage[], memberId: string, locale: string) {
   const extracted: PageExtractionResult[] = [];
   let pending = pages;
   let reason: PageFailureReason = "Request failed";
   let stop = false;
-  const controller = new AbortController();
-  const deadline = Date.now() + LAB_REQUEST_TIMEOUT_MS;
-  const timeout = setTimeout(() => controller.abort(), LAB_REQUEST_TIMEOUT_MS);
-
-  try {
-    for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
+  for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REPORT_EXTRACTION_TIMEOUT_MS);
+    let retryDelay = REPORT_REQUEST_DELAY_MS;
+    try {
+      const response = await fetch("/api/lab-insights", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...createReportPagePayload(pending), memberId, locale }),
+        signal: controller.signal,
+      });
+      if (response.status === 408 || response.status === 504) {
+        reason = "Request timed out";
+        break;
+      }
+      if (response.ok) {
+        const data = await response.json();
+        for (const result of data.pages ?? []) {
+          if (pending.some((page) => page.pageNum === result.pageNum) && Array.isArray(result.data?.markers) && Array.isArray(result.data?.diagnosticSections)) {
+            extracted.push(result);
+            pending = pending.filter((page) => page.pageNum !== result.pageNum);
+          }
+        }
+      } else {
+        if (response.status === 429) {
+          retryDelay = REPORT_RATE_LIMIT_RETRY_DELAY_MS;
+          const error = await response.json().catch(() => ({}));
+          if (controller.signal.aborted) {
+            reason = "Request timed out";
+            break;
+          }
+          if (attempt === 1 && error.error === "QUOTA_EXCEEDED") {
+            handleQuotaError(error);
+          }
+        }
+        if (response.status === 401 || response.status === 403) {
+          stop = true;
+          break;
+        }
+        if (response.status !== 429 && response.status < 500) break;
+      }
+    } catch (error) {
       if (controller.signal.aborted) {
         reason = "Request timed out";
         break;
       }
-      try {
-        const response = await fetch("/api/lab-insights", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pages: pending, memberId, locale }),
-          signal: controller.signal,
-        });
-        if (response.status === 408 || response.status === 504) {
-          reason = "Request timed out";
-          break;
-        }
-        if (response.ok) {
-          const data = await response.json();
-          for (const result of data.pages ?? []) {
-            if (pending.some((page) => page.pageNum === result.pageNum) && Array.isArray(result.data?.markers) && Array.isArray(result.data?.diagnosticSections)) {
-              extracted.push(result);
-              pending = pending.filter((page) => page.pageNum !== result.pageNum);
-            }
-          }
-        } else {
-          if (response.status === 429) {
-            const error = await response.json().catch(() => ({}));
-            if (controller.signal.aborted) {
-              reason = "Request timed out";
-              break;
-            }
-            if (error.error === "QUOTA_EXCEEDED") {
-              handleQuotaError(error);
-              stop = true;
-              break;
-            }
-          }
-          if (response.status === 401 || response.status === 403) {
-            stop = true;
-            break;
-          }
-          if (response.status !== 429 && response.status < 500) break;
-        }
-      } catch (error) {
-        if (controller.signal.aborted) {
-          reason = "Request timed out";
-          break;
-        }
-        console.warn("Report page request failed:", error);
-      }
-
-      // Retry only the missing pages and never extend the batch's deadline.
-      if (!pending.length || attempt === 1 || Date.now() + PAGE_BATCH_RETRY_DELAY_MS >= deadline) break;
-      await new Promise((resolve) => setTimeout(resolve, PAGE_BATCH_RETRY_DELAY_MS));
+      console.warn("Report page request failed:", error);
+    } finally {
+      clearTimeout(timeout);
     }
-  } finally {
-    clearTimeout(timeout);
+
+    // Retry only the missing pages; a failed retry advances to the next batch.
+    if (!pending.length || attempt === 1) break;
+    await waitForReportRequestDelay(retryDelay);
   }
   const failedPageReasons = Object.fromEntries(pending.map((page) => [page.pageNum, reason]));
   return { extracted, failedPageReasons, stop };
@@ -433,7 +457,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   const [pendingAttachment, setPendingAttachment] = useState<UploadedMedicalFile | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [extractionMeta, setExtractionMeta] = useState<ExtractionMeta | null>(null);
-  const [renderedPages, setRenderedPages] = useState<RenderedReportPage[]>([]);
+  const [preparedPages, setPreparedPages] = useState<PreparedReportPage[]>([]);
   const [pageResults, setPageResults] = useState<PageExtractionResult[]>([]);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBlob, setImageBlob] = useState<File | null>(null);
@@ -591,7 +615,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setReview(null);
     setDiagnosticSections([]);
     setExtractionMeta(null);
-    setRenderedPages([]);
+    setPreparedPages([]);
     setPageResults([]);
     setHasMarkerEdits(false);
     setPendingRecord(null);
@@ -619,11 +643,11 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     }
   };
 
-  // Render first, then submit two pages per request sequentially.
+  // Standalone photos use the same single-image extraction path as scanned pages.
   async function analyzeImageReport(dataUrl: string) {
     const payload = await compressDataUrl(dataUrl, 1600, 0.85);
-    const pages = [{ pageNum: 1, totalPages: 1, dataUrl: payload }];
-    setRenderedPages(pages);
+    const pages: PreparedReportPage[] = [{ kind: "image", pageNum: 1, totalPages: 1, dataUrl: payload }];
+    setPreparedPages(pages);
     await readReportPages(pages, 1, [], false, {});
   }
 
@@ -631,15 +655,15 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setIsAnalyzing(true);
     setPageProgress({ current: 0, total: 0, stage: "rendering" });
     try {
-      const pages: RenderedReportPage[] = [];
+      const pages: PreparedReportPage[] = [];
       const failureReasons: Record<string, PageFailureReason> = {};
-      const totalPages = await renderCombinedReportPages(file, async (page) => {
+      const totalPages = await prepareCombinedReportPages(file, async (page) => {
+        if (page.kind === "image" && !pages.some((prepared) => prepared.kind === "image")) setPreviewUrl(page.dataUrl);
         pages.push(page);
-        if (pages.length === 1) setPreviewUrl(page.dataUrl);
       }, (pageNum, totalPages, current, total) => setPageProgress({
         current, total, stage: "rendering", label: `Preparing page ${pageNum} of ${totalPages}…`,
       }), (pageNum, reason) => { failureReasons[pageNum] = reason; });
-      setRenderedPages(pages);
+      setPreparedPages(pages);
       if (!totalPages) throw new Error("PDF has no pages.");
       await readReportPages(pages, totalPages, [], false, failureReasons);
     } catch (error) {
@@ -657,12 +681,12 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     try {
       const failedPages = extractionMeta.failedPages;
       const failureReasons = { ...extractionMeta.failedPageReasons };
-      const pages = [...renderedPages];
-      // A page that failed PDF rendering needs a new image; all other retries reuse the cached images.
+      const pages = [...preparedPages];
+      // Reuse cached text or images and prepare only pages that failed during PDF reading.
       const missing = failedPages.filter((pageNum) => !pages.some((page) => page.pageNum === pageNum));
       if (missing.length) {
         try {
-          await renderCombinedReportPages(imageBlob, async (page) => {
+          await prepareCombinedReportPages(imageBlob, async (page) => {
             pages.push(page);
             delete failureReasons[page.pageNum];
           }, (pageNum, totalPages, current, total) => setPageProgress({
@@ -671,7 +695,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         } catch (error) {
           console.warn("Couldn't reopen PDF for rendering retry:", error);
         }
-        setRenderedPages(pages);
+        setPreparedPages(pages);
       }
       await readReportPages(pages.filter((page) => failedPages.includes(page.pageNum)), extractionMeta.totalPages, pageResults, true, failureReasons);
     } catch (error) {
@@ -683,20 +707,23 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     }
   }
 
-  async function readReportPages(pages: RenderedReportPage[], totalPages: number, previousResults: PageExtractionResult[], retrying: boolean, failureReasons: Record<string, PageFailureReason>) {
-    const orderedPages = [...pages].sort((a, b) => a.pageNum - b.pageNum);
+  async function readReportPages(pages: PreparedReportPage[], totalPages: number, previousResults: PageExtractionResult[], retrying: boolean, failureReasons: Record<string, PageFailureReason>) {
+    const batches = createReportPageBatches(pages);
     const results = new Map(previousResults.map((result) => [result.pageNum, result]));
-    for (let index = 0; index < orderedPages.length; index += 2) {
-      const batch = orderedPages.slice(index, index + 2);
+    let completedPages = 0;
+    for (const [index, batch] of batches.entries()) {
       const pageNumbers = batch.map((page) => page.pageNum);
-      const pageLabel = pageNumbers.length === 2 && pageNumbers[1] === pageNumbers[0] + 1
-        ? pageNumbers.join("–") : pageNumbers.join(", ");
+      const consecutive = pageNumbers.every((pageNum, offset) => pageNum === pageNumbers[0] + offset);
+      const pageLabel = pageNumbers.length > 1 && consecutive
+        ? `${pageNumbers[0]}–${pageNumbers[pageNumbers.length - 1]}` : pageNumbers.join(", ");
       const label = `Processing ${pageNumbers.length === 1 ? "page" : "pages"} ${pageLabel} of ${totalPages}…`;
-      setPageProgress({ current: index, total: orderedPages.length, stage: "analyzing", label });
+      setPageProgress({ current: completedPages, total: pages.length, stage: "analyzing", label });
+      if (index > 0) await waitForReportRequestDelay(REPORT_REQUEST_DELAY_MS);
       const { extracted, failedPageReasons, stop } = await extractReportPagesWithRetry(batch, selectedMemberId, locale);
       for (const result of extracted) results.set(result.pageNum, result);
       Object.assign(failureReasons, failedPageReasons);
-      setPageProgress({ current: index + batch.length, total: orderedPages.length, stage: "analyzing", label });
+      completedPages += batch.length;
+      setPageProgress({ current: completedPages, total: pages.length, stage: "analyzing", label });
       if (stop) break;
     }
 
@@ -717,8 +744,9 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
     if (aggregated.markers.length && !hasMarkerEdits && !meta.failedPages.length) {
       setPageProgress({ current: 1, total: 1, stage: "summary", label: "Preparing report summary…" });
+      await waitForReportRequestDelay(REPORT_REQUEST_DELAY_MS);
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), LAB_REQUEST_TIMEOUT_MS);
+      const timeout = setTimeout(() => controller.abort(), REPORT_EXTRACTION_TIMEOUT_MS);
       try {
         const res = await fetch("/api/lab-insights", {
           method: "POST",
@@ -804,7 +832,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setReview(null);
     setDiagnosticSections([]);
     setExtractionMeta(null);
-    setRenderedPages([]);
+    setPreparedPages([]);
     setPageResults([]);
     setHasMarkerEdits(false);
     setPendingRecord(null);
@@ -996,7 +1024,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {pageProgress.stage === "rendering"
-                    ? "Converting PDF to readable images..."
+                    ? "Reading PDF text and preparing scanned pages..."
                     : pageProgress.stage === "summary"
                       ? "Summarizing the extracted findings."
                       : "Extracting lab markers and diagnostic findings."}

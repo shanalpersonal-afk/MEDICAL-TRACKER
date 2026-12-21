@@ -65,6 +65,8 @@ interface GeminiOptions {
   requireCompleteResponse?: boolean;
   /** Limit model/key fallback for time-sensitive requests. */
   maxAttempts?: number;
+  /** Bound the combined time spent on model/key attempts. */
+  timeoutBudgetMs?: number;
   /** Let the caller handle the single rate-limit retry. */
   returnOnRateLimit?: boolean;
 }
@@ -133,9 +135,14 @@ export async function callGemini(
 
     for (const model of models) {
       if (attempts >= (options.maxAttempts ?? Infinity)) break modelAttempts;
+      const remainingBudget = (options.timeoutBudgetMs ?? Infinity) - (Date.now() - startTime);
+      if (remainingBudget <= 0) {
+        timedOut = true;
+        break modelAttempts;
+      }
       attempts++;
       // Abort stalled upstream requests, including a response body that stops arriving.
-      const requestSignal = AbortSignal.timeout(15_000);
+      const requestSignal = AbortSignal.timeout(Math.min(35_000, remainingBudget));
       try {
         const callStart = Date.now();
         const response = await fetch(

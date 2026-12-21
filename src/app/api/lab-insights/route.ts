@@ -9,6 +9,16 @@ import { parseBiomarkerValue } from "@/lib/lab/normalize";
 import { extractedDiagnosticReportSchema } from "./diagnostic/diagnostic-report";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 
+// Give Vercel enough time to finish dense report extraction.
+export const maxDuration = 60;
+
+// Reserve time for authentication, quota checks and response processing.
+const LAB_GEMINI_OPTIONS = {
+  maxAttempts: 2,
+  returnOnRateLimit: true,
+  timeoutBudgetMs: 45_000,
+};
+
 // Combined extraction reads laboratory tables and written diagnostic sections on every page.
 // Two jobs in one prompt: (1) STRICTLY extract every marker from the page,
 // (2) EXPLAIN what each one means in plain English the way a thoughtful
@@ -134,8 +144,8 @@ export async function POST(request: NextRequest) {
       return await generateTrendSummary(comparison, locale);
     }
 
-    if (body.pages !== undefined) {
-      return await extractReportPageBatch(body.pages, locale, authUser.userId);
+    if (body.pagesText !== undefined || body.images !== undefined || body.pages !== undefined) {
+      return await extractReportPageBatch(body, locale, authUser.userId);
     }
 
     if (!text && !image) {
@@ -168,8 +178,7 @@ export async function POST(request: NextRequest) {
     try {
       const response = await callGemini(parts, {
         feature: "lab-insights",
-        maxAttempts: 2,
-        returnOnRateLimit: true,
+        ...LAB_GEMINI_OPTIONS,
         jsonMode: true,
         // Leave room for dense laboratory tables and diagnostic sections.
         maxOutputTokens: 12000,
@@ -198,10 +207,28 @@ export async function POST(request: NextRequest) {
   }
 }
 
+const pageImageSchema = z.string().regex(/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/);
+
 const reportPageBatchSchema = z.array(z.object({
   pageNum: z.number().int().positive(),
-  dataUrl: z.string().regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/),
-})).min(1).max(3).refine((pages) => new Set(pages.map((page) => page.pageNum)).size === pages.length);
+  dataUrl: pageImageSchema,
+})).min(1).max(3);
+
+const reportTextPageBatchSchema = z.array(z.object({
+  pageNumber: z.number().int().positive(),
+  text: z.string().trim().min(1),
+})).min(1).max(4).transform((pages) =>
+  pages.map(({ pageNumber, text }) => ({ pageNum: pageNumber, text }))
+);
+
+const reportImagePageBatchSchema = z.array(z.union([
+  pageImageSchema,
+  z.object({ pageNumber: z.number().int().positive(), dataUrl: pageImageSchema }),
+])).min(1).max(3).transform((images) =>
+  images.map((image, index) => typeof image === "string"
+    ? { pageNum: index + 1, dataUrl: image }
+    : { pageNum: image.pageNumber, dataUrl: image.dataUrl })
+);
 
 function normalizeExtractedPage(value: unknown) {
   if (!value || typeof value !== "object") return null;
@@ -234,27 +261,40 @@ function normalizeExtractedPage(value: unknown) {
   };
 }
 
-// Each image has a numbered label. Gemini must report each page independently,
+// Text-first batches use the text model; scanned pages use the vision model.
+// Each input has a numbered label. Gemini must report each page independently,
 // including pages with no medical data, so a missing result can be retried.
-async function extractReportPageBatch(input: unknown, locale: string, userId: string) {
-  const parsed = reportPageBatchSchema.safeParse(input);
-  if (!parsed.success) return NextResponse.json({ error: "Invalid report page batch." }, { status: 400 });
+async function extractReportPageBatch(input: { pagesText?: unknown; images?: unknown; pages?: unknown }, locale: string, userId: string) {
+  const parsed = input.pagesText !== undefined
+    ? reportTextPageBatchSchema.safeParse(input.pagesText)
+    : input.images !== undefined
+      ? reportImagePageBatchSchema.safeParse(input.images)
+      : reportPageBatchSchema.safeParse(input.pages);
+  if (!parsed.success || new Set(parsed.data.map((page) => page.pageNum)).size !== parsed.data.length) {
+    return NextResponse.json({ error: "Invalid report page batch." }, { status: 400 });
+  }
 
-  const parts = parsed.data.flatMap(({ pageNum, dataUrl }) => {
-    const [, mimeType, data] = /^data:(image\/[^;]+);base64,(.+)$/.exec(dataUrl)!;
-    return [{ text: `Original PDF page ${pageNum}` }, { inlineData: { mimeType, data } }];
-  });
+  const parts: Parameters<typeof callGemini>[0] = [];
+  for (const page of parsed.data) {
+    parts.push({ text: `Original report page ${page.pageNum}` });
+    if ("text" in page) {
+      // Keep the extracted rows, column spacing and full page text.
+      parts.push({ text: page.text });
+    } else {
+      const [, mimeType, data] = /^data:(image\/[^;]+);base64,(.+)$/.exec(page.dataUrl)!;
+      parts.push({ inlineData: { mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType, data } });
+    }
+  }
   try {
     const response = await callGemini(parts, {
       feature: "lab-insights",
-      maxAttempts: 2,
-      returnOnRateLimit: true,
+      ...LAB_GEMINI_OPTIONS,
       userId,
       jsonMode: true,
       maxOutputTokens: 24000,
       requireCompleteResponse: true,
       temperature: 0.2,
-      systemInstruction: COMBINED_REPORT_SYSTEM + `\nBATCH OUTPUT overrides the single-page output format above. Return {"pages":[{"pageNum":1,"unreadable":false,"biomarkers":[],"diagnosticSections":[], "report_date":null,"lab_name":null,"patient_name":null}]} using the exact supplied original page numbers. Include one entry per supplied image, using the full biomarker and diagnostic section field schemas above. Keep each page's data separate, do not combine pages. Use unreadable:true only if the image cannot be read. For readable pages with no medical findings use both empty arrays and unreadable:false. Omit page summaries and urgent_attention (a combined summary will be generated later). ${locale === "hi" ? "Use Hindi (Devanagari) for explanations." : "Use simple English."}`,
+      systemInstruction: COMBINED_REPORT_SYSTEM + `\nBATCH OUTPUT overrides the single-page output format above. Return {"pages":[{"pageNum":1,"unreadable":false,"biomarkers":[],"diagnosticSections":[], "report_date":null,"lab_name":null,"patient_name":null}]} using the exact supplied original page numbers. Include one entry per supplied page, whether supplied as text or an image, using the full biomarker and diagnostic section field schemas above. Keep each page's data separate, do not combine pages. In extracted text, newlines separate table rows and tabs separate distant cells. Use unreadable:true only if the supplied page content cannot be read. For readable pages with no medical findings use both empty arrays and unreadable:false. Omit page summaries and urgent_attention (a combined summary will be generated later). Give concise explanations and advice so every marker fits. ${locale === "hi" ? "Use Hindi (Devanagari) for explanations." : "Use simple English."}`,
     });
     // Strict JSON here prevents repaired/truncated JSON from appearing as a complete page.
     const result = JSON.parse(response);
@@ -266,7 +306,7 @@ async function extractReportPageBatch(input: unknown, locale: string, userId: st
         const data = normalizeExtractedPage(matches[0]);
         return data ? [{ pageNum, data }] : [];
       } catch {
-        // Preserve valid results from the other images in this batch.
+        // Preserve valid results from the other pages in this batch.
         return [];
       }
     });
@@ -365,8 +405,7 @@ async function generateHolisticSummary(
       [{ text: userPrompt }],
       {
         feature: "lab-summary",
-        maxAttempts: 2,
-        returnOnRateLimit: true,
+        ...LAB_GEMINI_OPTIONS,
         jsonMode: true,
         maxOutputTokens: 1200,
         // Slightly higher temp for natural prose — extraction-anchored
@@ -387,7 +426,7 @@ async function generateHolisticSummary(
     console.error("Holistic summary error:", err);
     return NextResponse.json(
       { error: `Summary failed: ${err instanceof Error ? err.message : "Please try again"}` },
-      { status: 500 }
+      { status: err instanceof GeminiRequestError ? err.status : 500, headers: err instanceof GeminiRequestError && err.retryAfter ? { "Retry-After": err.retryAfter } : undefined }
     );
   }
 }
@@ -457,8 +496,7 @@ async function generateTrendSummary(comparison: ComparisonInput, locale: string)
       [{ text: userPrompt }],
       {
         feature: "lab-compare",
-        maxAttempts: 2,
-        returnOnRateLimit: true,
+        ...LAB_GEMINI_OPTIONS,
         jsonMode: true,
         maxOutputTokens: 800,
         temperature: 0.3,
@@ -475,7 +513,7 @@ async function generateTrendSummary(comparison: ComparisonInput, locale: string)
     console.error("Trend summary error:", err);
     return NextResponse.json(
       { error: `Comparison failed: ${err instanceof Error ? err.message : "Please try again"}` },
-      { status: 500 }
+      { status: err instanceof GeminiRequestError ? err.status : 500, headers: err instanceof GeminiRequestError && err.retryAfter ? { "Retry-After": err.retryAfter } : undefined }
     );
   }
 }
