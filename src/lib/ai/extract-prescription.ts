@@ -34,7 +34,9 @@ export interface ExtractionResult {
 async function preprocessImage(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    const objectUrl = URL.createObjectURL(blob);
     img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
       const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d");
       if (!ctx) {
@@ -91,10 +93,11 @@ async function preprocessImage(blob: Blob): Promise<string> {
       resolve(canvas.toDataURL("image/jpeg", 0.92));
     };
     img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
       // Fallback to raw base64
       blobToRawBase64(blob).then(resolve).catch(reject);
     };
-    img.src = URL.createObjectURL(blob);
+    img.src = objectUrl;
   });
 }
 
@@ -134,7 +137,7 @@ export async function extractPrescription(
     // Preprocess and convert image if available
     if (imageBlob) {
       try {
-        body.image = await preprocessImage(imageBlob);
+        body.image = isPrescriptionPdf(imageBlob) ? await blobToRawBase64(imageBlob) : await preprocessImage(imageBlob);
       } catch {
         // If preprocessing fails, try raw base64
         try {
@@ -216,4 +219,101 @@ export async function extractPrescription(
       error: "Failed to connect to AI service",
     };
   }
+}
+
+export type PrescriptionCourseType = "long_term" | "short_term";
+
+export interface ReviewedPrescriptionMedicine {
+  name: string;
+  dosage: string;
+  frequency: string;
+  durationText: string;
+  courseType: PrescriptionCourseType;
+}
+
+export interface ReviewedPrescription {
+  doctorName: string;
+  visitDate: string;
+  visitSummary: string;
+  medicines: ReviewedPrescriptionMedicine[];
+}
+
+export function getLocalPrescriptionDate() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function isValidPrescriptionDate(value: string) {
+  const date = new Date(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isPrescriptionPdf(blob: Blob) {
+  return blob.type === "application/pdf" || (blob instanceof File && /\.pdf$/i.test(blob.name));
+}
+
+// Render PDF pages in the browser before submitting each page for prescription extraction.
+async function* renderPrescriptionPages(file: File): AsyncGenerator<string> {
+  if (isPrescriptionPdf(file)) {
+    const pdfjs = await import("pdfjs-dist");
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+    const pdfDocument = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    try {
+      for (let number = 1; number <= pdfDocument.numPages; number++) {
+        const page = await pdfDocument.getPage(number);
+        const original = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: 1800 / Math.max(original.width, original.height) });
+        const canvas = window.document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        try {
+          await page.render({ canvas, viewport, background: "white" }).promise;
+          yield canvas.toDataURL("image/jpeg", 0.92);
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+          page.cleanup();
+        }
+      }
+    } finally {
+      await pdfDocument.destroy();
+    }
+    return;
+  }
+  if (!/^image\/(jpeg|png)$/.test(file.type) && !/\.(jpe?g|png)$/i.test(file.name)) {
+    throw new Error("Choose a JPG, PNG or PDF prescription.");
+  }
+  yield await preprocessImage(file);
+}
+
+export async function extractMemberPrescription(memberId: string, file: File): Promise<ReviewedPrescription> {
+  const result: ReviewedPrescription = { doctorName: "", visitDate: "", visitSummary: "", medicines: [] };
+  const summaries = new Set<string>();
+  const medicineKeys = new Set<string>();
+  for await (const image of renderPrescriptionPages(file)) {
+    const response = await fetch("/api/extract/prescription", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ memberId, image }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      handleQuotaError(data);
+      throw new Error(data.error || "Couldn't extract this prescription page.");
+    }
+    const page: ReviewedPrescription = data;
+    if (!result.doctorName) result.doctorName = page.doctorName;
+    if (!result.visitDate && isValidPrescriptionDate(page.visitDate)) result.visitDate = page.visitDate;
+    if (page.visitSummary) summaries.add(page.visitSummary);
+    for (const medicine of page.medicines) {
+      const key = [medicine.name, medicine.dosage, medicine.frequency, medicine.durationText].map((value) => value.trim().toLowerCase()).join("|");
+      if (!medicineKeys.has(key)) {
+        medicineKeys.add(key);
+        result.medicines.push(medicine);
+      }
+    }
+  }
+  result.visitDate ||= getLocalPrescriptionDate();
+  result.visitSummary = [...summaries].join("\n").slice(0, 10000);
+  return result;
 }

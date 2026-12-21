@@ -139,6 +139,7 @@ model HealthRecord {
 
   member    Member     @relation(fields: [member_id], references: [id])
   medicines Medicine[]
+  prescriptionMedicines Medicine[] @relation("PrescriptionVisit")
   biomarker_readings BiomarkerReading[]
 
   @@index([member_id])
@@ -189,6 +190,11 @@ model Medicine {
   dosage      String?
   frequency   String?
   duration    String?
+  courseType  String   @default("long_term")
+  doctorName  String?
+  prescribedDate String?
+  // Optional prescription visit; record_id retains the required legacy record link.
+  healthRecordId String?
   before_food Boolean  @default(false)
   start_date  String?
   end_date    String?
@@ -199,9 +205,11 @@ model Medicine {
 
   record  HealthRecord @relation(fields: [record_id], references: [id])
   member  Member       @relation(fields: [member_id], references: [id])
+  healthRecord HealthRecord? @relation("PrescriptionVisit", fields: [healthRecordId], references: [id], onDelete: SetNull)
 
   @@index([member_id])
   @@index([record_id])
+  @@index([healthRecordId])
   @@map("medicines")
 }
 

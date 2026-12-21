@@ -33,6 +33,7 @@ import { useAccessibleMember } from "../use-member-access";
 import { ShareProfileDialog } from "./share-profile-dialog";
 import { SharedMemberProfile } from "./shared-member-profile";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
+import { MemberMedicines } from "./member-medicines";
 
 // Plain-language chip labels (R1 elder-friendly spec).
 const FILTER_PLAIN_LABELS: Record<RecordType, string> = {
@@ -56,10 +57,10 @@ export default function MemberDetailPage({
   if (access.data.member.isShared) {
     return <SharedMemberProfile key={memberId} {...access.data} reload={access.reload} />;
   }
-  return <OwnedMemberDetail key={memberId} memberId={memberId} serverData={access.data} />;
+  return <OwnedMemberDetail key={memberId} memberId={memberId} serverData={access.data} reload={access.reload} />;
 }
 
-function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverData: NonNullable<ReturnType<typeof useAccessibleMember>["data"]> }) {
+function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string; serverData: NonNullable<ReturnType<typeof useAccessibleMember>["data"]>; reload: () => void }) {
   const router = useRouter();
   const homeVitals = useHomeVitals(memberId);
   const { member: localMember, isLoading } = useMember(memberId);
@@ -256,6 +257,7 @@ function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverD
       </div>
 
       <div className="px-4 pt-4 space-y-4">
+        {!search && <MemberMedicines memberId={memberId} canWrite={serverData.member.accessRole === "OWNER"} onSaved={reload} />}
         {!search && <HomeVitalsCard data={homeVitals} canWrite />}
         {/* Show the saved clinical summary and prioritized biomarkers before records. */}
         {!search && <MemberBiomarkerInsights key={memberId} memberId={memberId} />}

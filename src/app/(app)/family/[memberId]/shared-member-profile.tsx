@@ -12,6 +12,7 @@ import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insigh
 import type { AccessibleMember } from "../use-member-access";
 import type { HealthRecord } from "@/lib/db/schema";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
+import { MemberMedicines } from "./member-medicines";
 
 function ReportNotes({ notes }: { notes: string }) {
   try {
@@ -91,6 +92,7 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
           </div>}
         </section>
 
+        <MemberMedicines key={`${member.id}-${member.accessRole}`} memberId={member.id} canWrite={canWrite} onSaved={reload} />
         <HomeVitalsCard data={homeVitals} canWrite={canWrite} />
         <MemberBiomarkerInsights key={`${member.id}-${member.accessRole}`} memberId={member.id} />
 
