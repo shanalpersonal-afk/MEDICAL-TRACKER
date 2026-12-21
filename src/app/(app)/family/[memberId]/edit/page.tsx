@@ -46,13 +46,14 @@ export default function EditMemberPage({
   const handleSubmit = async (data: MemberFormData) => {
     setSaving(true);
     try {
-      if (member.accessRole === "OWNER" && localMember) {
-        await updateMember(memberId, data);
+      const profileData = member.selfUserId ? { ...data, relation: "self" as const } : data;
+      if (member.accessRole === "OWNER" && localMember?.user_id === member.user_id) {
+        await updateMember(memberId, profileData);
       } else {
         const response = await fetch(`/api/members/${encodeURIComponent(memberId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
+          body: JSON.stringify(profileData),
         });
         if (!response.ok) throw new Error("Couldn't update profile.");
       }
@@ -73,9 +74,10 @@ export default function EditMemberPage({
           onSubmit={handleSubmit}
           loading={saving}
           submitLabel="Update"
+          hideRelation={!!member.selfUserId}
           defaultValues={{
             name: member.name,
-            relation: member.relation,
+            relation: member.selfUserId ? "self" : member.relation,
             date_of_birth: member.date_of_birth || "",
             blood_group: (member.blood_group || undefined) as "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-" | undefined,
             gender: (member.gender || undefined) as "male" | "female" | "other" | undefined,

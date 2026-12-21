@@ -14,6 +14,8 @@ import { syncAll } from "@/lib/db/sync";
 import { db } from "@/lib/db/dexie";
 import { queueAppTour } from "@/hooks/use-app-tour";
 import { Shield, Award, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { AccessibleMember } from "@/app/(app)/family/use-member-access";
 
 
 // ---------------------------------------------------------------------------
@@ -44,8 +46,10 @@ function BadgeUnlocked({ name, onDone }: { name: string; onDone: () => void }) {
 // ---------------------------------------------------------------------------
 function StepProfile({
   onSubmit,
+  loading,
 }: {
   onSubmit: (data: MemberFormData) => void;
+  loading: boolean;
 }) {
   return (
     <div className="space-y-4">
@@ -67,9 +71,25 @@ function StepProfile({
         submitLabel="Continue"
         defaultRelation="self"
         hideRelation
+        loading={loading}
       />
     </div>
   );
+}
+
+// Check the authenticated member list before offering to create a Self profile.
+async function getExistingProfileDestination(userId: string): Promise<"/family" | "/home" | null> {
+  const response = await fetch("/api/members", { cache: "no-store" });
+  if (!response.ok) throw new Error("Couldn't check for an existing profile. Please try again.");
+  const result: { userId: string; members: AccessibleMember[] } = await response.json();
+  if (result.userId !== userId) throw new Error("Your sign-in changed. Please try again.");
+  if (result.members.some((member) => member.isClaimable || member.selfUserId === userId)) {
+    return "/family";
+  }
+  if (result.members.some((member) => member.user_id === userId && member.relation === "self" && member.accessRole === "OWNER")) {
+    return "/home";
+  }
+  return null;
 }
 
 
@@ -81,6 +101,8 @@ export default function OnboardingPage() {
   const { addMember, members } = useMembers();
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [setupError, setSetupError] = useState("");
+  const [checkRevision, setCheckRevision] = useState(0);
 
   // Single-step onboarding: just create the self profile, then drop the
   // user on /home where soft CTAs prompt them to add family / scan / set
@@ -92,6 +114,8 @@ export default function OnboardingPage() {
   // ---- Session check + existing-member detection ----
   useEffect(() => {
     let cancelled = false;
+    setReady(false);
+    setSetupError("");
 
     const verifyAndRoute = async () => {
       // Confirm the live session before using any cached onboarding state.
@@ -128,7 +152,29 @@ export default function OnboardingPage() {
         return;
       }
 
-      // Check Dexie locally first (fast, works offline)
+      // Prefer an existing claim invitation or claimed profile before local Self creation.
+      let profileCheckError = "";
+      if (navigator.onLine) {
+        try {
+          const destination = await getExistingProfileDestination(sessionUser.id);
+          if (cancelled) return;
+          if (destination) {
+            if (destination === "/home") {
+              try { await syncAll(); } catch { /* Sync failure is non-fatal. */ }
+            }
+            if (cancelled) return;
+            setHasCompletedOnboarding(true);
+            window.location.replace(destination);
+            return;
+          }
+        } catch (error) {
+          profileCheckError = error instanceof Error ? error.message : "Couldn't check for an existing profile.";
+        }
+      } else {
+        profileCheckError = "Connect to the internet to check for an existing profile.";
+      }
+
+      // A previously created local Self profile can still be used offline.
       try {
         const { db } = await import("@/lib/db/dexie");
         const localMembers = await db.members
@@ -144,48 +190,39 @@ export default function OnboardingPage() {
           return;
         }
       } catch {
-        // ignore — fall through to server check
+        // The server check already determines whether profile creation is safe.
       }
 
-      // The server uses the Auth.js cookie to check existing profiles.
-      try {
-        const res = await fetch("/api/check-onboarding");
-        if (res.ok) {
-          const { onboarded } = await res.json();
-          if (onboarded && !cancelled) {
-            // Trigger a sync so existing data comes down to this device
-            try {
-              const { syncAll } = await import("@/lib/db/sync");
-              await syncAll();
-            } catch { /* sync failure is non-fatal */ }
-            setHasCompletedOnboarding(true);
-            window.location.replace("/home");
-            return;
-          }
-        }
-      } catch {
-        // ignore — show onboarding
+      if (!cancelled) {
+        if (profileCheckError) setSetupError(profileCheckError);
+        else setReady(true);
       }
-
-      if (!cancelled) setReady(true);
     };
 
     verifyAndRoute();
     return () => {
       cancelled = true;
     };
-  }, [setUser, setHasCompletedOnboarding]);
+  }, [setUser, setHasCompletedOnboarding, checkRevision]);
 
   // ---- Single step: create self profile, then go home ----
   const handleProfileSubmit = async (data: MemberFormData) => {
     setLoading(true);
     try {
+      // A claim invitation may have arrived while the onboarding form was open.
+      if (!user) throw new Error("Please sign in again.");
+      const destination = await getExistingProfileDestination(user.id);
+      if (destination) {
+        setHasCompletedOnboarding(true);
+        window.location.replace(destination);
+        return;
+      }
       // Guard against duplicates from Google OAuth re-triggering onboarding.
       const existingSelf = members?.find((m) => m.relation === "self");
       if (!existingSelf) {
         const localMembers = await db.members
           .where("user_id")
-          .equals(user!.id)
+          .equals(user.id)
           .filter((m) => m.relation === "self" && !m.is_deleted)
           .toArray();
         if (localMembers.length > 0) {
@@ -227,6 +264,17 @@ export default function OnboardingPage() {
   };
 
   // ---- Loading state ----
+  if (setupError) {
+    return (
+      <Card>
+        <CardContent className="p-6 space-y-4 text-center">
+          <p role="alert" className="text-sm text-muted-foreground">{setupError}</p>
+          <Button onClick={() => setCheckRevision((value) => value + 1)}>Try again</Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (!ready) {
     return (
       <div className="flex items-center justify-center min-h-[50vh]">
@@ -254,7 +302,7 @@ export default function OnboardingPage() {
             />
           </div>
 
-          <StepProfile onSubmit={handleProfileSubmit} />
+          <StepProfile onSubmit={handleProfileSubmit} loading={loading} />
         </CardContent>
       </Card>
     </>

@@ -5,6 +5,8 @@ import type { HealthRecord, Member, Medicine } from "@/lib/db/schema";
 import type { MemberAccessRole } from "@/lib/auth/member-access";
 
 export type AccessibleMember = Member & {
+  selfUserId: string | null;
+  isClaimable?: boolean;
   accessRole: MemberAccessRole;
   isShared: boolean;
   sharedByName: string | null;
@@ -15,10 +17,12 @@ export function useAccessibleMembers() {
   const [data, setData] = useState<{ userId: string; members: AccessibleMember[] } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     let requestNumber = 0;
+    setLoading(true);
     async function load() {
       const currentRequest = ++requestNumber;
       try {
@@ -44,9 +48,9 @@ export function useAccessibleMembers() {
       controller.abort();
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [revision]);
 
-  return { members: data?.members ?? [], userId: data?.userId, loading, error };
+  return { members: data?.members ?? [], userId: data?.userId, loading, error, reload: () => setRevision((value) => value + 1) };
 }
 
 export function useAccessibleMember(memberId: string) {

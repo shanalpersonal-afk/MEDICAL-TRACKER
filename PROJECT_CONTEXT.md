@@ -4,7 +4,7 @@
 
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
-- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Prisma Client generated, UI decluttered and typecheck passing. The mobile-first biomarker redesign is ready to push to GitHub and test on mobile/Vercel with the previously documented additive schema applied. Next feature is Milestone 3, Prescription-to-Medicines Long-Term vs. Short-Term.
+- Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses nine clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Prisma Client generated and typecheck passing. Ready for `npx prisma db push`, GitHub/Vercel deployment and family testing. Next feature after testing is Milestone 3, Prescription-to-Medicines Long-Term vs. Short-Term.
 
 ## Technology
 
@@ -270,3 +270,28 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0. Clinical grouping, alias matching, primary-marker ordering, different marker dates, single readings, same-date readings and incompatible units passed targeted smoke checks. `npm run typecheck` passed on the first attempt. Ready to push and test on mobile/Vercel. Live browser, Neon and Gemini testing remains pending.
 - Next steps: Push to GitHub/Vercel, test the overview, pill navigation, collapsible panels, row dates, search and expanded charts on Father's profile on mobile, then share with family members and verify Viewer and Co-Manager access.
+
+## Claim Your Profile (version 0.1.0)
+
+- Added nullable unique `Member.selfUserId` with a relation to `User`, plus `MemberAccess.isClaimable` with a default of false. Both schema changes are additive and existing grants start with claiming disabled.
+- The profile owner can enable or disable claiming while inviting a Gmail address or updating an existing grant. Once a profile is claimed, the share dialog hides the claim toggles and the API rejects attempts to enable claiming again.
+- The Claim API verifies the signed-in user's normalized email against an active claimable grant. A serializable Prisma transaction sets the existing member's `selfUserId` and transfers `user_id` to the claimant. It sets the member's relation to `self` for compatibility with existing onboarding and sync behavior, upserts the original creator's Gmail grant as `EDITOR` (Co-Manager), and disables claim invitations for that member. The member ID, existing health history and record relationships are preserved. The unique claimant field and transactional checks prevent a user from claiming multiple profiles and protect against concurrent claims.
+- Care Circle shows a Claim Your Profile card with a single Claim Profile action or individual Claim actions when several eligible profiles are shared. After claiming, the chosen profile appears first under My Profile with the label You (Self). The original creator sees the profile under Shared with Me as Co-Manager, including when their device has a cached copy of it. Claiming uses the existing member row. Any legacy Self profiles that were previously created remain stored.
+- Onboarding checks the authenticated member list before showing the Self setup form and again before submission. Claim invitations or a previously claimed profile route the user to Care Circle, bypassing forced Self creation. If a new user's profile check fails, onboarding offers a retry to avoid creating an unintended duplicate.
+
+| File | New or modified models, functions, routes and UI |
+| --- | --- |
+| `prisma/schema.prisma` | `Member.selfUserId`, `Member.selfUser`, `User.claimedProfile`, `MemberAccess.isClaimable` |
+| `src/lib/auth/member-access.ts` | `memberAccessWhere`, `getMemberAccessRole`, new `resolveMemberAccessRole` |
+| `src/app/api/members/[id]/claim/route.ts` | New `POST` for transactional profile claiming |
+| `src/app/api/members/[id]/share/route.ts` | `GET`, `POST`, `DELETE` and `grantSchema` for claim-aware sharing and concurrent grant changes |
+| `src/app/api/members/route.ts` | `GET` exposes claim eligibility and claimant ownership |
+| `src/app/api/members/[id]/route.ts` | `GET`, `PATCH`, `DELETE` use claimant-aware ownership and preserve a claimed profile's Self relation |
+| `src/app/(app)/family/use-member-access.ts` | `AccessibleMember`, `useAccessibleMembers` refreshes the member list after a claim |
+| `src/app/(app)/family/page.tsx` | `FamilyPage`, `claimProfile`, `MemberRow` and the Claim Your Profile / My Profile UI |
+| `src/app/(app)/family/[memberId]/share-profile-dialog.tsx` | `ShareProfileDialog`, `updateProfileAccess` and claim toggles for new and existing grants |
+| `src/app/(app)/family/[memberId]/page.tsx`, `edit/page.tsx` | `OwnedMemberDetail`, `EditMemberPage` display and preserve the claimed Self profile |
+| `src/app/(auth)/onboarding/page.tsx` | `getExistingProfileDestination`, `verifyAndRoute`, `handleProfileSubmit`, `StepProfile` |
+
+- Status: Version 0.1.0. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Ready for `npx prisma db push` and family testing. No schema push or Neon data changes were performed. Live Google sign-in, claim transactions, browser interactions and broader local sync behavior remain to be verified. The scan and implementation stayed within the requested member, auth, family and onboarding paths.
+- Next steps: Run `npx prisma db push` to apply the additive fields to Neon, push to GitHub for Vercel deployment, and test with sister, wife and dad. Verify first-time onboarding, one and multiple claim invitations, a claim toggle added to an existing share, preserved records and biomarker trends, repeat-claim rejection, claimant Owner access and the creator's Co-Manager visibility. Confirm mobile behavior and ownership transfer across devices.

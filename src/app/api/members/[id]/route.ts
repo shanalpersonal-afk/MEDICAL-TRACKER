@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
-import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { getAuthenticatedUser } from "@/lib/auth/session";
-import { canWriteMember, getMemberAccessRole, memberAccessWhere, normalizeEmail } from "@/lib/auth/member-access";
+import { canWriteMember, getMemberAccessRole, memberAccessWhere, normalizeEmail, resolveMemberAccessRole } from "@/lib/auth/member-access";
 import { memberSchema } from "@/lib/utils/validators";
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -21,7 +20,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     });
     if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     const { member_access, records, medicines, user: owner, ...profile } = member;
-    const accessRole = profile.user_id === user.id ? "OWNER" : member_access[0].role;
+    const accessRole = resolveMemberAccessRole(user.id, { ...profile, member_access });
     return NextResponse.json({
       member: { ...profile, accessRole, isShared: accessRole !== "OWNER", sharedByName: accessRole !== "OWNER" ? owner.name : null },
       records,
@@ -43,10 +42,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       const role = await getMemberAccessRole(user.id, user.email, id, tx);
       if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       if (!parsed.success) return NextResponse.json({ error: "Invalid profile details" }, { status: 400 });
+      const member = await tx.member.findUniqueOrThrow({ where: { id }, select: { selfUserId: true } });
       const { name, relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } = parsed.data;
-      await tx.member.update({ where: { id, is_deleted: false }, data: { name, relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } });
+      await tx.member.update({ where: { id, is_deleted: false }, data: { name, relation: member.selfUserId ? "self" : relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } });
       return NextResponse.json({ success: true });
-    });
+    }, { isolationLevel: "Serializable" });
   } catch (error) {
     console.error("PATCH member failed", error);
     return NextResponse.json({ error: "Couldn't update profile." }, { status: 500 });
@@ -55,11 +55,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
 // Delete an owned member and all dependent rows in one transaction.
 export async function DELETE(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await getUserFromRequest(request);
+    const user = await getAuthenticatedUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await params;
     if (!id || typeof id !== "string") {
@@ -67,9 +67,9 @@ export async function DELETE(
     }
 
     return await prisma.$transaction(async (tx) => {
-      const member = await tx.member.findUnique({ where: { id }, select: { user_id: true } });
+      const member = await tx.member.findUnique({ where: { id }, select: { user_id: true, selfUserId: true } });
       if (!member) return NextResponse.json({ success: true });
-      if (member.user_id !== user.userId) {
+      if (resolveMemberAccessRole(user.id, { ...member, member_access: [] }) !== "OWNER") {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
 
@@ -84,7 +84,7 @@ export async function DELETE(
       await tx.incident.deleteMany({ where });
       await tx.careHomeShare.deleteMany({ where });
       await tx.healthRecord.deleteMany({ where });
-      await tx.member.delete({ where: { id, user_id: user.userId } });
+      await tx.member.delete({ where: { id } });
       return NextResponse.json({ success: true });
     }, { isolationLevel: "Serializable" });
   } catch (err) {

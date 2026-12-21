@@ -61,7 +61,7 @@ export default function MemberDetailPage({
 function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverData: NonNullable<ReturnType<typeof useAccessibleMember>["data"]> }) {
   const router = useRouter();
   const { member: localMember, isLoading } = useMember(memberId);
-  const member = localMember ?? serverData.member;
+  const member = localMember?.user_id === serverData.member.user_id ? localMember : serverData.member;
   const { deleteMember } = useMembers();
   const { records: localRecords, isLoading: recordsLoading } = useRecords(memberId);
   const records = [...(localRecords || []), ...serverData.records.filter((record) => !(localRecords || []).some((local) => local.id === record.id))];
@@ -151,7 +151,8 @@ function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverD
   }
 
   const age = dobAge(member.date_of_birth);
-  const role = RELATION_LABELS[member.relation] || member.relation;
+  const isSelf = !!serverData.member.selfUserId || member.relation === "self";
+  const role = isSelf ? "You (Self)" : RELATION_LABELS[member.relation] || member.relation;
 
   return (
     <div className="pb-28 bg-background">
@@ -358,7 +359,7 @@ function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverD
         )}
 
         {/* Delete (kept for non-self members) */}
-        {member.relation !== "self" && (
+        {!isSelf && (
           <div className="pt-8 pb-2">
             {!showDeleteConfirm ? (
               <button

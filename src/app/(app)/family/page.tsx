@@ -24,6 +24,9 @@ import { db } from "@/lib/db/dexie";
 import type { HealthRecord, Member } from "@/lib/db/schema";
 import { RELATION_LABELS } from "@/constants/config";
 import { useAccessibleMembers } from "./use-member-access";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
+import { syncAll } from "@/lib/db/sync";
 
 type Alert = {
   id: string;
@@ -35,14 +38,37 @@ type Alert = {
 
 export default function FamilyPage() {
   const { members: localMembers, isLoading } = useMembers();
-  const { members: accessibleMembers, userId, loading: accessLoading, error: accessError } = useAccessibleMembers();
+  const { members: accessibleMembers, userId, loading: accessLoading, error: accessError, reload } = useAccessibleMembers();
   const serverOwnedMembers = accessibleMembers.filter((member) => member.accessRole === "OWNER");
   const sharedMembers = accessibleMembers.filter((member) => member.isShared);
+  const claimedProfile = serverOwnedMembers.find((member) => member.selfUserId === userId);
+  const claimableProfiles = sharedMembers.filter((member) => member.isClaimable);
+  const localOwnedMembers = localMembers.filter((member) => member.user_id === userId && !sharedMembers.some((shared) => shared.id === member.id));
+  // Use the live ownership information even when the creator's device still has a cached copy.
   const members = userId ? [
-    ...localMembers.filter((member) => member.user_id === userId),
-    ...serverOwnedMembers.filter((member) => !localMembers.some((local) => local.id === member.id)),
+    ...localOwnedMembers.map((member) => claimedProfile?.id === member.id ? claimedProfile : member),
+    ...serverOwnedMembers.filter((member) => !localOwnedMembers.some((local) => local.id === member.id)),
   ] : localMembers;
+  const myProfile = claimedProfile ?? members.find((member) => member.relation === "self");
+  const [claimingId, setClaimingId] = useState<string | null>(null);
   const { t } = useLocale();
+
+  async function claimProfile(memberId: string) {
+    setClaimingId(memberId);
+    try {
+      const response = await fetch(`/api/members/${encodeURIComponent(memberId)}/claim`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Couldn't claim your profile.");
+      toast.success("Your profile is now yours!");
+      reload();
+      void syncAll().catch((error) => console.warn("Sync after profile claim failed:", error));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't claim your profile.");
+      reload();
+    } finally {
+      setClaimingId(null);
+    }
+  }
 
   // Member-cap status — drives the "5 of 20" header. Optional; the page
   // works without it (just shows raw count). Refetches when membership
@@ -239,6 +265,50 @@ export default function FamilyPage() {
       </div>
 
       <div className="px-4 pt-3 space-y-1.5">
+        {claimableProfiles.length > 0 && (
+          <section className="rounded-2xl border border-primary/30 bg-primary/5 p-4 space-y-3" aria-labelledby="claim-profile-title">
+            <div className="flex items-center gap-2">
+              <Shield className="h-5 w-5 shrink-0 text-primary" />
+              <h2 id="claim-profile-title" className="text-base font-bold">Claim Your Profile</h2>
+            </div>
+            {claimableProfiles.length === 1 ? (
+              <>
+                <p className="text-sm">Someone already set up your profile ({claimableProfiles[0].name}). Claim it as yours?</p>
+                <Button className="w-full" disabled={claimingId !== null} onClick={() => void claimProfile(claimableProfiles[0].id)}>
+                  {claimingId ? "Claiming…" : "Claim Profile"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <p className="text-sm">Which profile is yours?</p>
+                {claimableProfiles.map((member) => (
+                  <div key={member.id} className="flex items-center gap-3 rounded-xl border bg-card p-3">
+                    <MemberAvatar name={member.name} avatarUrl={member.avatar_url} size="md" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold break-words">{member.name}</p>
+                      <p className="text-xs text-muted-foreground">{RELATION_LABELS[member.relation] || member.relation}{member.sharedByName ? ` · Shared by ${member.sharedByName}` : ""}</p>
+                    </div>
+                    <Button size="sm" disabled={claimingId !== null} aria-label={`Claim ${member.name}'s profile`} onClick={() => void claimProfile(member.id)}>
+                      {claimingId === member.id ? "Claiming…" : "Claim"}
+                    </Button>
+                  </div>
+                ))}
+              </>
+            )}
+          </section>
+        )}
+
+        {myProfile && (
+          <section className="space-y-1.5 pt-2" aria-label="My Profile">
+            <h2 className="text-sm font-bold">My Profile</h2>
+            <MemberRow
+              member={myProfile}
+              isSelf
+              stats={memberStats[myProfile.id] || { records: 0, meds: 0, appts: 0, attention: false }}
+            />
+          </section>
+        )}
+
         {/* Alerts ticker */}
         {alerts.length > 0 && (
           <>
@@ -281,7 +351,7 @@ export default function FamilyPage() {
         </p>
 
         <div className="space-y-1">
-          {members.map((m) => (
+          {members.filter((member) => member.id !== myProfile?.id).map((m) => (
             <MemberRow
               key={m.id}
               member={m}
@@ -375,13 +445,14 @@ function AlertIcon({ kind }: { kind: Alert["kind"] }) {
 function MemberRow({
   member,
   stats,
+  isSelf = false,
 }: {
   member: Member;
   stats: { records: number; meds: number; appts: number; attention: boolean };
+  isSelf?: boolean;
 }) {
   const router = useRouter();
-  const isSelf = member.relation === "self";
-  const role = RELATION_LABELS[member.relation] || member.relation;
+  const role = isSelf ? "You (Self)" : RELATION_LABELS[member.relation] || member.relation;
   const age = member.date_of_birth ? calcAge(member.date_of_birth) : null;
 
   return (
@@ -408,11 +479,6 @@ function MemberRow({
           <span className="text-[14px] font-extrabold tracking-tight truncate">
             {member.name.split(" ")[0]}
           </span>
-          {isSelf && (
-            <span className="font-mono text-[8.5px] font-extrabold uppercase tracking-[0.14em] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-              YOU
-            </span>
-          )}
           <span className="text-[11px] text-muted-foreground font-medium truncate">
             · {role}
             {age != null ? `, ${age}` : ""}

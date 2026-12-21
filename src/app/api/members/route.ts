@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { getAuthenticatedUser } from "@/lib/auth/session";
-import { memberAccessWhere, normalizeEmail } from "@/lib/auth/member-access";
+import { memberAccessWhere, normalizeEmail, resolveMemberAccessRole } from "@/lib/auth/member-access";
 
 export async function GET() {
   try {
@@ -13,18 +13,27 @@ export async function GET() {
       include: {
         member_access: {
           where: { sharedWithEmail: normalizeEmail(user.email) },
-          select: { role: true },
+          select: { role: true, isClaimable: true },
         },
         user: { select: { name: true } },
       },
       orderBy: { created_at: "asc" },
     });
-    return NextResponse.json({ userId: user.id, members: members.map(({ member_access, user: owner, ...member }) => ({
-      ...member,
-      accessRole: member.user_id === user.id ? "OWNER" : member_access[0].role,
-      isShared: member.user_id !== user.id,
-      sharedByName: member.user_id !== user.id ? owner.name : null,
-    })) }, { headers: { "Cache-Control": "private, no-store" } });
+    const hasClaimedProfile = members.some((member) => member.selfUserId === user.id);
+    return NextResponse.json({
+      userId: user.id,
+      members: members.map(({ member_access, user: owner, ...member }) => {
+        const accessRole = resolveMemberAccessRole(user.id, { ...member, member_access });
+        const isShared = accessRole !== "OWNER";
+        return {
+          ...member,
+          accessRole,
+          isShared,
+          sharedByName: isShared ? owner.name : null,
+          isClaimable: !hasClaimedProfile && isShared && member.selfUserId === null && member_access[0]?.isClaimable === true,
+        };
+      }),
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("GET /api/members failed", error);
     return NextResponse.json({ error: "Couldn't load members." }, { status: 500 });

@@ -12,13 +12,23 @@ export function memberAccessWhere(userId: string, userEmail: string): Prisma.Mem
   return {
     is_deleted: false,
     OR: [
-      { user_id: userId },
+      { user_id: userId, selfUserId: null },
+      { selfUserId: userId },
       { member_access: { some: { sharedWithEmail: normalizeEmail(userEmail) } } },
     ],
   };
 }
 
-// Owners retain full access. Each grant applies to a single active member.
+// The claimant owns their profile. Before a claim, the creator is the owner.
+export function resolveMemberAccessRole(
+  userId: string,
+  member: { user_id: string; selfUserId: string | null; member_access: { role: MemberAccessRole }[] },
+): MemberAccessRole | null {
+  if ((member.selfUserId ?? member.user_id) === userId) return "OWNER";
+  return member.member_access[0]?.role ?? null;
+}
+
+// Each grant applies to a single active member.
 export async function getMemberAccessRole(
   userId: string,
   userEmail: string,
@@ -29,14 +39,14 @@ export async function getMemberAccessRole(
     where: { id: memberId, ...memberAccessWhere(userId, userEmail) },
     select: {
       user_id: true,
+      selfUserId: true,
       member_access: {
         where: { sharedWithEmail: normalizeEmail(userEmail) },
         select: { role: true },
       },
     },
   });
-  if (!member) return null;
-  return member.user_id === userId ? "OWNER" : member.member_access[0]?.role ?? null;
+  return member ? resolveMemberAccessRole(userId, member) : null;
 }
 
 export function canWriteMember(role: MemberAccessRole | null) {
