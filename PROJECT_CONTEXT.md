@@ -16,7 +16,7 @@ Dexie handles browser storage, Zustand handles app state, Zod validates data, an
 
 - Google OAuth: `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_SECRET`.
 - Neon PostgreSQL: `DATABASE_URL`, `DIRECT_URL`.
-- AI: `GOOGLE_AI_API_KEY`.
+- AI: `GOOGLE_AI_API_KEY` (primary), `GOOGLE_AI_API_KEY_2` through `GOOGLE_AI_API_KEY_11` (additional keys), and optional `GOOGLE_AI_API_KEY_PAID` (preferred billing-enabled key).
 - Original medical files: `UPLOADTHING_TOKEN` (server-side UploadThing SDK token).
 - Admin access (optional): `ADMIN_EMAILS`.
 - Legacy Supabase environment names: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`. Migrated database routes use the Neon connection instead. No environment files were edited.
@@ -366,7 +366,7 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 - Lab Report and Prescription review saves now upload the original file to UploadThing and persist the four attachment fields on the existing HealthRecord. Lab biomarker rows still save in the existing transaction, and the owner's existing local record flow and automatic vital extraction are retained. Prescription saves still create the reviewed medicines and visit record together. Manual medicine entry does not require an attachment. The current review retains completed upload metadata for save retries.
 - Lab Insights now offers **Lab Blood/Urine Report** and **Scan / Diagnostic Report (USG, ECG, Echo, X-Ray)**. Owned and Co-Manager profiles open the same mode selector with their member preselected. The diagnostic flow reuses the existing PDF page renderer, or compresses a single image, and submits each page to the member-authorized Gemini extraction route using the configured live vision models. It merges printed report type, date, facility, key findings and impression for an editable review. Supported report types include Ultrasound, ECG, Echocardiogram, X-Ray, CT/MRI and Other diagnostic report. Missing dates require entry in review. The existing PDF page limit is retained, with the full original PDF stored. Diagnostic records use the compatible HealthRecord type `other`, a `diagnostic_report` tag and structured `diagnostic_report_v1` notes so existing record type consumers remain compatible. Diagnostic report saves do not create biomarker rows.
 - Owned and shared member profiles show Records & Timeline with the report type badge, date, report findings/impression, and **View Original File** when a file URL is present. The button opens a new tab with `rel="noopener noreferrer"`. The record GET route checks active member access before redirecting to a five-minute signed UploadThing URL. OWNER, EDITOR and VIEWER can view the file. Owners and Co-Managers can delete records, with `UTApi.deleteFiles` removing the stored original and the record attachment fields cleared after successful storage deletion. Owned member deletion also removes associated UploadThing files. The owner timeline uses server attachment values and filters server-deleted record IDs out of the local cache display.
-- Privacy configuration: medical uploads explicitly request UploadThing's private ACL. In the UploadThing dashboard, enable **Allow Overriding ACL** under Regions and ACL so the route can request private files. Set the app's default ACL to private as well. See [UploadThing access controls](https://docs.uploadthing.com/concepts/regions-acl) and [signed file URLs](https://docs.uploadthing.com/working-with-files).
+- Storage access configuration: medical uploads originally requested UploadThing's private ACL. The free plan rejected that setting, so the user approved public-read storage in the ingest 400 fix below. New uploads use the app's default public-read ACL. Anyone with the direct file URL can access the original. See [UploadThing access controls](https://docs.uploadthing.com/concepts/regions-acl).
 - Database changes are additive. `HealthRecord` gains four nullable String fields: `fileUrl`, `fileKey`, `fileName`, and `fileMimeType`. Existing records remain readable with null attachment fields, and the existing HealthRecord, BiomarkerReading, Medicine and MemberAccess relationships are preserved.
 
 | File | New or modified functions, routes, schema and UI |
@@ -512,3 +512,19 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0, typecheck passing. `npm run typecheck` passed on the first attempt. Ready to push and test the full UploadThing and Neon save flow on Vercel. Live upload, save, extraction pacing and original-file viewing remain to be verified.
 - Next steps: Push to GitHub/Vercel, test uploading and saving `report2.pdf`, check for 429 retries, and verify **View Original File** opens the saved PDF.
+
+## UploadThing ingest 400 fix and Gemini key configuration (version 0.1.0)
+
+- Confirmed the root cause from the actual ingest response supplied by the user. The UploadThing app is on the free plan, while `src/app/api/uploadthing/core.ts` previously specified `acl: "private"` for PDFs and images. The ingest service returned "Private files are not allowed for free apps. Upgrade your app to a paid tier to enable private files." Private files require a paid plan per [UploadThing's ACL documentation](https://docs.uploadthing.com/concepts/regions-acl).
+- The user explicitly chose public-read storage. Removed both per-route private ACL overrides from `core.ts`, allowing PDFs and images to inherit the free plan's default public-read ACL. Anyone with a direct uploaded file URL can read the original medical file.
+- The original browser file already reaches the standard `@uploadthing/react` `uploadFiles` helper, which handles the multipart upload and signed request. Added an explanatory comment and error handling that includes the SDK message and any readable ingest response in the persistent Save error banner. The route's Auth.js and MemberAccess checks and receipt callback continue to protect the upload flow.
+- Gemini reads `GOOGLE_AI_API_KEY`, `GOOGLE_AI_API_KEY_2`, `GOOGLE_AI_API_KEY_3` and additional numbered keys through `GOOGLE_AI_API_KEY_11`. It also supports `GOOGLE_AI_API_KEY_PAID`, which takes priority when configured. The key names were verified in `src/lib/ai/gemini.ts` and documented above.
+
+| File | Change |
+| --- | --- |
+| `src/app/api/uploadthing/core.ts` | Removed private ACL overrides for PDF and image uploads to fix the free-plan ingest rejection |
+| `src/app/(app)/lab-insights/upload-original-file.ts` | Original-file upload protocol comment and readable SDK/ingest errors |
+| `PROJECT_CONTEXT.md` | Confirmed root cause and Gemini environment variable names |
+
+- Status: Version 0.1.0. Public-read ACL fix applied. `npm run typecheck` passed on the first attempt after the ACL change. Ready to push and test Save. Live UploadThing upload and Neon save are pending verification.
+- Next steps: Push to GitHub/Vercel, then test saving `report2.pdf` and opening its original file.

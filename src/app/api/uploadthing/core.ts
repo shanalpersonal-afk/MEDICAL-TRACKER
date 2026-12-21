@@ -9,8 +9,9 @@ const upload = createUploadthing();
 
 export const medicalFileRouter = {
   medicalReport: upload({
-    pdf: { maxFileSize: "16MB", maxFileCount: 1, minFileCount: 0, acl: "private" },
-    image: { maxFileSize: "8MB", maxFileCount: 1, minFileCount: 0, acl: "private" },
+    // Use the free plan's default public-read ACL without requesting an ACL override.
+    pdf: { maxFileSize: "16MB", maxFileCount: 1, minFileCount: 0 },
+    image: { maxFileSize: "8MB", maxFileCount: 1, minFileCount: 0 },
   }, { awaitServerData: true })
     .input(z.object({ memberId: z.string().min(1), recordId: z.string().min(1) }))
     // UploadThing auth middleware checks the signed-in user's member access.

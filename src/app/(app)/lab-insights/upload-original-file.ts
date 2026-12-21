@@ -18,9 +18,24 @@ export function validateMedicalFile(file: File) {
 
 export async function uploadOriginalMedicalFile(file: File, memberId: string, recordId: string): Promise<UploadedMedicalFile> {
   validateMedicalFile(file);
-  const [uploaded] = await uploadFiles("medicalReport", { files: [file], input: { memberId, recordId } });
-  if (!uploaded?.serverData) throw new Error("Couldn't save the original file. Please retry.");
-  return uploaded.serverData;
+  try {
+    // Pass the original File so UploadThing can build its signed multipart upload with the correct headers.
+    const [uploaded] = await uploadFiles("medicalReport", { files: [file], input: { memberId, recordId } });
+    if (!uploaded?.serverData) throw new Error("Upload completed without a file receipt. Please retry.");
+    return uploaded.serverData;
+  } catch (error) {
+    const message = error instanceof Error ? error.message.trim() : "";
+    // The SDK can include the ingest response in data even when its message only contains the HTTP status.
+    const data = typeof error === "object" && error !== null && "data" in error ? error.data : undefined;
+    let detail = typeof data === "string" ? data : "";
+    if (data && typeof data === "object") {
+      if ("error" in data && typeof data.error === "string") detail = data.error;
+      else if ("message" in data && typeof data.message === "string") detail = data.message;
+    }
+    if (typeof error === "string") detail = error;
+    const reason = [...new Set([message, detail.trim()].filter(Boolean))].join(" — ");
+    throw new Error(reason ? `UploadThing upload failed. ${reason}` : "UploadThing upload failed. Please retry.");
+  }
 }
 
 export function compressDataUrl(
