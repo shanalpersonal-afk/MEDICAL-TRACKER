@@ -4,6 +4,7 @@ import { Prisma, type BiomarkerReading, type TrendInsight } from "@prisma/client
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
+import { canWriteMember, getMemberAccessRole, memberAccessWhere, type MemberAccessRole } from "@/lib/auth/member-access";
 import { enforceQuota } from "@/lib/ai/quota";
 import { callGemini, parseJsonResponse } from "@/lib/ai/gemini";
 import { trendSummarySchema } from "@/lib/lab/trends";
@@ -18,11 +19,14 @@ Use only the supplied results and dates. Identify key biomarkers that improved, 
 Describe possible cross-parameter patterns (metabolic, lipid, liver, thyroid or other relevant systems) supported by the data. Explain uncertainty and distinguish associations from causation. Never diagnose or recommend medication changes. Provide 3–5 practical questions to discuss with a doctor, using simple language.
 Return one JSON object with these keys: improved, worsened, stable, correlations, doctorQuestions (each an array of short strings), and limitations (a short string). Use empty arrays when there is insufficient evidence for a trend or correlation.`;
 
-function loadOwnedMemberTrendHistory(memberId: string, userId: string, database: Prisma.TransactionClient = prisma) {
+function loadMemberTrendHistory(memberId: string, userId: string, email: string, database: Prisma.TransactionClient = prisma) {
   return database.member.findFirst({
-    where: { id: memberId, user_id: userId, is_deleted: false },
+    where: { id: memberId, ...memberAccessWhere(userId, email) },
     select: {
-      biomarker_readings: { orderBy: [{ reportDate: "asc" }, { createdAt: "asc" }, { id: "asc" }] },
+      biomarker_readings: {
+        where: { OR: [{ healthRecordId: null }, { healthRecord: { is_deleted: false } }] },
+        orderBy: [{ reportDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      },
       trend_insight: true,
     },
   });
@@ -34,7 +38,7 @@ function hashReadingHistory(readings: BiomarkerReading[]) {
 }
 
 // Group the chronological database results by their normalized biomarker name.
-function buildMemberTrendResponse(readings: BiomarkerReading[], cache: TrendInsight | null) {
+function buildMemberTrendResponse(readings: BiomarkerReading[], cache: TrendInsight | null, accessRole: MemberAccessRole) {
   const groups = new Map<string, BiomarkerReading[]>();
   for (const reading of readings) {
     const group = groups.get(reading.canonicalName) ?? [];
@@ -44,6 +48,7 @@ function buildMemberTrendResponse(readings: BiomarkerReading[], cache: TrendInsi
   const parsed = trendSummarySchema.safeParse(cache?.summary);
   return NextResponse.json({
     groups: Object.fromEntries(groups),
+    accessRole,
     readingCount: readings.length,
     insight: cache && parsed.success ? {
       summary: parsed.data,
@@ -61,9 +66,11 @@ export async function GET(request: NextRequest) {
     const memberId = request.nextUrl.searchParams.get("memberId")?.trim();
     if (!memberId) return NextResponse.json({ error: "Select a member." }, { status: 400 });
 
-    const member = await loadOwnedMemberTrendHistory(memberId, authUser.userId);
-    if (!member) return NextResponse.json({ error: "You can only view trends for a member you own." }, { status: 403 });
-    return buildMemberTrendResponse(member.biomarker_readings, member.trend_insight);
+    const role = await getMemberAccessRole(authUser.userId, authUser.email, memberId);
+    if (!role) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const member = await loadMemberTrendHistory(memberId, authUser.userId, authUser.email);
+    if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    return buildMemberTrendResponse(member.biomarker_readings, member.trend_insight, role);
   } catch {
     return NextResponse.json({ error: "Couldn't load biomarker trends. Please try again." }, { status: 500 });
   }
@@ -77,8 +84,10 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) return NextResponse.json({ error: "Select a valid member." }, { status: 400 });
     const { memberId, forceRefresh } = parsed.data;
 
-    const member = await loadOwnedMemberTrendHistory(memberId, authUser.userId);
-    if (!member) return NextResponse.json({ error: "You can only analyze trends for a member you own." }, { status: 403 });
+    const role = await getMemberAccessRole(authUser.userId, authUser.email, memberId);
+    if (role !== "OWNER" && role !== "EDITOR") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const member = await loadMemberTrendHistory(memberId, authUser.userId, authUser.email);
+    if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     const readings = member.biomarker_readings;
     if (!readings.length) return NextResponse.json({ error: "Save a lab report with biomarkers before analyzing trends." }, { status: 400 });
 
@@ -86,7 +95,7 @@ export async function POST(request: NextRequest) {
     const historyHash = hashReadingHistory(readings);
     const cache = member.trend_insight;
     if (!forceRefresh && cache?.historyHash === historyHash && trendSummarySchema.safeParse(cache.summary).success) {
-      return buildMemberTrendResponse(readings, cache);
+      return buildMemberTrendResponse(readings, cache, role);
     }
     const quotaBlock = await enforceQuota(authUser.userId);
     if (quotaBlock) return NextResponse.json(quotaBlock.body, { status: quotaBlock.status });
@@ -105,9 +114,11 @@ export async function POST(request: NextRequest) {
     const summary = trendSummarySchema.safeParse(parseJsonResponse(response));
     if (!summary.success) return NextResponse.json({ error: "AI returned an incomplete summary. Please try again." }, { status: 502 });
 
-    // Recheck ownership and history before replacing the cached analysis.
+    // Recheck write access and history before replacing the cached analysis.
     const saved = await prisma.$transaction(async (tx) => {
-      const current = await loadOwnedMemberTrendHistory(memberId, authUser.userId, tx);
+      const currentRole = await getMemberAccessRole(authUser.userId, authUser.email, memberId, tx);
+      if (!canWriteMember(currentRole)) return "forbidden" as const;
+      const current = await loadMemberTrendHistory(memberId, authUser.userId, authUser.email, tx);
       if (!current) return null;
       if (hashReadingHistory(current.biomarker_readings) !== historyHash) return null;
       const data = { summary: summary.data, readingCount: readings.length, historyHash };
@@ -117,8 +128,9 @@ export async function POST(request: NextRequest) {
         update: data,
       });
     });
+    if (saved === "forbidden") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     if (!saved) return NextResponse.json({ error: "The member or readings changed during analysis. Reload trends and try again." }, { status: 409 });
-    return buildMemberTrendResponse(readings, saved);
+    return buildMemberTrendResponse(readings, saved, role);
   } catch {
     return NextResponse.json({ error: "Couldn't analyze trends. Please try again." }, { status: 500 });
   }

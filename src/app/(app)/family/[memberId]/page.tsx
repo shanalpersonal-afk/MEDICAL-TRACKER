@@ -29,6 +29,9 @@ import { db } from "@/lib/db/dexie";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { cn } from "@/lib/utils";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
+import { useAccessibleMember } from "../use-member-access";
+import { ShareProfileDialog } from "./share-profile-dialog";
+import { SharedMemberProfile } from "./shared-member-profile";
 
 // Plain-language chip labels (R1 elder-friendly spec).
 const FILTER_PLAIN_LABELS: Record<RecordType, string> = {
@@ -46,10 +49,22 @@ export default function MemberDetailPage({
   params: Promise<{ memberId: string }>;
 }) {
   const { memberId } = use(params);
+  const access = useAccessibleMember(memberId);
+  if (access.loading) return <LoadingSpinner className="py-12" />;
+  if (!access.data) return <div><AppHeader title="Profile unavailable" showBack /><p className="p-6 text-center text-muted-foreground">{access.error}</p></div>;
+  if (access.data.member.isShared) {
+    return <SharedMemberProfile key={memberId} {...access.data} reload={access.reload} />;
+  }
+  return <OwnedMemberDetail key={memberId} memberId={memberId} serverData={access.data} />;
+}
+
+function OwnedMemberDetail({ memberId, serverData }: { memberId: string; serverData: NonNullable<ReturnType<typeof useAccessibleMember>["data"]> }) {
   const router = useRouter();
-  const { member, isLoading } = useMember(memberId);
+  const { member: localMember, isLoading } = useMember(memberId);
+  const member = localMember ?? serverData.member;
   const { deleteMember } = useMembers();
-  const { records, isLoading: recordsLoading, searchRecords } = useRecords(memberId);
+  const { records: localRecords, isLoading: recordsLoading } = useRecords(memberId);
+  const records = [...(localRecords || []), ...serverData.records.filter((record) => !(localRecords || []).some((local) => local.id === record.id))];
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -64,13 +79,13 @@ export default function MemberDetailPage({
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (query.trim().length > 1) {
         debounceRef.current = setTimeout(async () => {
-          setSearchResults(await searchRecords(query));
+          setSearchResults(records.filter((record) => [record.title, record.doctor_name, record.hospital_name, record.diagnosis, record.notes, record.raw_ocr_text, ...record.tags].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase()))));
         }, 300);
       } else {
         setSearchResults(null);
       }
     },
-    [searchRecords]
+    [records]
   );
 
   const filteredRecords = (searchResults || records || []).filter(
@@ -82,10 +97,12 @@ export default function MemberDetailPage({
   const handleDownloadReport = async () => {
     if (!member) return;
     try {
-      const [memberRecords, medicines] = await Promise.all([
+      const [localMemberRecords, localMedicines] = await Promise.all([
         db.records.filter((r) => r.member_id === memberId && !r.is_deleted).toArray(),
         db.medicines.filter((m) => m.member_id === memberId && !m.is_deleted).toArray(),
       ]);
+      const memberRecords = [...localMemberRecords, ...serverData.records.filter((record) => !localMemberRecords.some((local) => local.id === record.id))];
+      const medicines = [...localMedicines, ...serverData.medicines.filter((medicine) => !localMedicines.some((local) => local.id === medicine.id))];
       const report = {
         exportedAt: new Date().toISOString(),
         member: {
@@ -214,10 +231,11 @@ export default function MemberDetailPage({
           </button>
           <Link href={`/family/${memberId}/share`} className="flex-1">
             <button className="w-full h-10 rounded-full bg-white text-foreground flex items-center justify-center gap-2 text-[12px] font-bold shadow-sm active:scale-[0.97] transition-transform">
-              <Share2 className="h-3.5 w-3.5" /> Share
+              <Share2 className="h-3.5 w-3.5" /> Doctor Link
             </button>
           </Link>
         </div>
+        <div className="mt-2 flex"><ShareProfileDialog memberId={memberId} memberName={member.name} /></div>
 
         {/* Search — lives inside the dark header */}
         <div className="relative mt-4">

@@ -8,6 +8,7 @@ import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { useMember, useMembers } from "@/hooks/use-members";
 import type { MemberFormData } from "@/lib/utils/validators";
 import { toast } from "sonner";
+import { useAccessibleMember } from "../../use-member-access";
 
 export default function EditMemberPage({
   params,
@@ -16,11 +17,13 @@ export default function EditMemberPage({
 }) {
   const { memberId } = use(params);
   const router = useRouter();
-  const { member, isLoading } = useMember(memberId);
+  const { member: localMember, isLoading } = useMember(memberId);
+  const access = useAccessibleMember(memberId);
+  const member = access.data?.member;
   const { updateMember } = useMembers();
   const [saving, setSaving] = useState(false);
 
-  if (isLoading) {
+  if (isLoading || access.loading) {
     return (
       <div>
         <AppHeader title="Loading..." showBack />
@@ -29,12 +32,12 @@ export default function EditMemberPage({
     );
   }
 
-  if (!member) {
+  if (!member || member.accessRole === "VIEWER") {
     return (
       <div>
         <AppHeader title="Not Found" showBack />
         <p className="text-center text-muted-foreground py-12">
-          Member not found.
+          You do not have permission to edit this profile.
         </p>
       </div>
     );
@@ -43,7 +46,16 @@ export default function EditMemberPage({
   const handleSubmit = async (data: MemberFormData) => {
     setSaving(true);
     try {
-      await updateMember(memberId, data);
+      if (member.accessRole === "OWNER" && localMember) {
+        await updateMember(memberId, data);
+      } else {
+        const response = await fetch(`/api/members/${encodeURIComponent(memberId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+        if (!response.ok) throw new Error("Couldn't update profile.");
+      }
       toast.success("Profile updated!");
       router.back();
     } catch {

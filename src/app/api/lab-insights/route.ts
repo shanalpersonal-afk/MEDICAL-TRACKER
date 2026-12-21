@@ -3,6 +3,7 @@ import { callGemini, parseJsonResponse } from "@/lib/ai/gemini";
 import { sanitizePromptInput } from "@/lib/ai/sanitize";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { enforceQuota } from "@/lib/ai/quota";
+import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 
 // System instruction — cached by Gemini across calls.
 // Two jobs in one prompt: (1) STRICTLY extract every marker from the page,
@@ -91,10 +92,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const body = await request.json();
+    if (body.memberId !== undefined) {
+      if (typeof body.memberId !== "string" || !body.memberId.trim()) {
+        return NextResponse.json({ error: "Invalid member id" }, { status: 400 });
+      }
+      const role = await getMemberAccessRole(authUser.userId, authUser.email, body.memberId);
+      if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     const quotaBlock = await enforceQuota(authUser.userId);
     if (quotaBlock) return NextResponse.json(quotaBlock.body, { status: quotaBlock.status });
 
-    const body = await request.json();
     const { text, image, locale, mode, markers, comparison } = body;
 
     // Holistic-summary mode: client has aggregated markers from all PDF

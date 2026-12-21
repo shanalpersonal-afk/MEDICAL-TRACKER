@@ -46,6 +46,9 @@ import {
 } from "@/lib/lab/review";
 import { toast } from "sonner";
 import { TrendsAndAIInsights } from "./trends-and-ai-insights";
+import { useAccessibleMembers } from "../family/use-member-access";
+import type { AccessibleMember } from "../family/use-member-access";
+import type { HealthRecord } from "@/lib/db/schema";
 
 /**
  * Extract vitals (BP, sugar, temperature, SpO2) from lab markers
@@ -180,7 +183,15 @@ function LabInsightsForRequestedMember() {
 function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   const router = useRouter();
   const { locale, t } = useLocale();
-  const { members } = useMembers();
+  const { members: localMembers } = useMembers();
+  const { members: accessibleMembers, userId, loading: accessLoading, error: accessError } = useAccessibleMembers();
+  const allMembers = [
+    ...accessibleMembers,
+    ...localMembers.filter((member) => member.user_id === userId && !accessibleMembers.some((accessible) => accessible.id === member.id)).map((member) => ({ ...member, accessRole: "OWNER" as const, isShared: false, sharedByName: null })),
+  ];
+  const members = allMembers.filter((member) => member.accessRole !== "VIEWER");
+  const requestedViewer = allMembers.some((member) => member.id === requestedMemberId && member.accessRole === "VIEWER");
+  const canUpload = !accessLoading && !requestedViewer && members.length > 0;
   const { addRecord } = useRecords();
   const { addMetric } = useHealthMetrics();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -247,7 +258,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !canUpload) return;
 
     setImageBlob(file);
     setSaved(false);
@@ -313,7 +324,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           "Content-Type": "application/json",
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
         },
-        body: JSON.stringify({ image: payload, locale }),
+        body: JSON.stringify({ image: payload, locale, memberId: selectedMemberId || undefined }),
       });
 
       if (!res.ok) {
@@ -366,7 +377,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           const res = await fetch("/api/lab-insights", {
             method: "POST",
             headers: authHeaders,
-            body: JSON.stringify({ image: p.dataUrl, locale }),
+            body: JSON.stringify({ image: p.dataUrl, locale, memberId: selectedMemberId || undefined }),
           });
           if (!res.ok) {
             // Quota exceeded = hard stop. Don't retry, don't continue — show
@@ -594,6 +605,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           body: JSON.stringify({
             mode: "summary",
             locale,
+            memberId: selectedMemberId || undefined,
             markers: aggregated.markers.map((m) => ({
               name: m.name,
               value: m.value,
@@ -643,7 +655,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
   // Keep the existing local record and attachment flow, then persist the
   // reviewed biomarkers with the same record ID on the authenticated server.
   async function saveReviewedReport() {
-    if (!selectedMemberId || !insights || !review || saving || isAnalyzing) return;
+    const selectedMember = members.find((member) => member.id === selectedMemberId);
+    if (!selectedMember || !selectedMemberId || !insights || !review || saving || isAnalyzing || requestedViewer) return;
     const parsed = reviewedLabReportSchema.safeParse({
       ...review,
       patientName: insights.patient_name || "",
@@ -663,7 +676,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       let recordId = pendingRecord?.id;
       let createdLocally = pendingRecord?.createdLocally ?? false;
       if (!recordId) {
-        const existingRecords = await db.records
+        // Shared records are read from the server and are never copied into the local sync cache.
+        const existingRecords = selectedMember.isShared ? await (async () => {
+          const response = await fetch(`/api/members/${encodeURIComponent(selectedMemberId)}`, { cache: "no-store" });
+          if (!response.ok) throw new Error("Couldn't load the shared profile.");
+          const result = await response.json() as { member: AccessibleMember; records: HealthRecord[] };
+          if (result.member.accessRole !== "EDITOR") throw new Error("Forbidden");
+          return result.records.filter((record) => record.type === "lab_report" && record.visit_date === report.reportDate && (record.hospital_name || "").toLowerCase() === report.labName.toLowerCase());
+        })() : await db.records
           .where("member_id")
           .equals(selectedMemberId)
           .filter((record) => !record.is_deleted && record.type === "lab_report"
@@ -679,8 +699,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
         }
 
         const images = imageBlob ? [imageBlob] : undefined;
-        recordId = identicalRecord?.id ?? await addRecord({ member_id: selectedMemberId, ...recordFields }, images);
-        createdLocally = !identicalRecord;
+        recordId = identicalRecord?.id ?? (selectedMember.isShared ? crypto.randomUUID() : await addRecord({ member_id: selectedMemberId, ...recordFields }, images));
+        createdLocally = !selectedMember.isShared && !identicalRecord;
         setPendingRecord({ id: recordId, createdLocally });
       }
 
@@ -700,7 +720,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       let savedVitals: string[] = [];
       try {
         // A repeated upload of a previously saved report must not add its vitals again.
-        if (createdLocally || !savedReport.previouslySaved) {
+        if (!selectedMember.isShared && (createdLocally || !savedReport.previouslySaved)) {
           savedVitals = await autoSaveVitalsFromMarkers(report.markers.map((marker) => ({
             name: normalizeBiomarkerName(marker.canonicalName),
             value: [marker.result, marker.unit].filter(Boolean).join(" "),
@@ -715,7 +735,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       setTrendMemberId(selectedMemberId);
       setTrendRefreshCount((count) => count + 1);
       toast.success(`Lab report and biomarkers saved for ${memberName}${vitalsMessage}`, {
-        action: { label: "View", onClick: () => router.push(`/records/${recordId}`) },
+        action: { label: "View", onClick: () => router.push(selectedMember.isShared ? `/family/${selectedMemberId}` : `/records/${recordId}`) },
       });
     } catch (error) {
       console.error("Save failed:", error);
@@ -732,7 +752,10 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       <AppHeader title={t("lab.title")} showBack />
       <div className="p-4 space-y-4">
         {/* Upload Section */}
-        {!insights && !isAnalyzing && (
+        {accessLoading && <p className="text-sm text-muted-foreground">Loading profile access…</p>}
+        {accessError && <p className="text-sm text-destructive" role="alert">{accessError}</p>}
+        {requestedViewer && <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">You have Viewer access to this profile. Its saved results and AI insights are available below.</p>}
+        {!insights && !isAnalyzing && canUpload && (
           <>
             <Card className="bg-primary/5 border-primary/20">
               <CardContent className="py-3">
@@ -745,6 +768,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                 </div>
               </CardContent>
             </Card>
+
+            <div className="space-y-1.5">
+              <label htmlFor="lab-upload-member" className="text-sm font-medium">Upload for</label>
+              <select id="lab-upload-member" className="w-full rounded-xl border bg-background px-3 py-2.5 text-sm" value={selectedMemberId || ""} onChange={(event) => setSelectedMemberId(event.target.value)}>
+                <option value="">Select after analysis</option>
+                {members.map((member) => <option key={member.id} value={member.id}>{member.name}{member.isShared ? " (Co-Manager)" : ""}</option>)}
+              </select>
+            </div>
 
             <Card
               className="cursor-pointer hover:border-primary transition-colors"
@@ -1018,7 +1049,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                   </Select>
 
                   {pendingRecord && !saving && (
-                    <p className="text-xs text-muted-foreground">The report is saved locally. Retry to finish saving its biomarkers to your account.</p>
+                    <p className="text-xs text-muted-foreground">Retry to finish saving the report and biomarkers.</p>
                   )}
 
                   <Button
@@ -1078,7 +1109,7 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
           </>
         )}
 
-        <TrendsAndAIInsights key={trendRefreshCount} members={members} preferredMemberId={trendMemberId || requestedMemberId} />
+        <TrendsAndAIInsights key={trendRefreshCount} members={allMembers} preferredMemberId={trendMemberId || requestedMemberId} />
       </div>
     </div>
   );

@@ -37,6 +37,7 @@ import {
 } from "@/hooks/use-health-metrics";
 import type { MetricType } from "@/lib/db/schema";
 import { TrendsAndAIInsights } from "@/app/(app)/lab-insights/trends-and-ai-insights";
+import { useAccessibleMember } from "../../use-member-access";
 
 const METRIC_ICONS: Record<MetricType, React.ElementType> = {
   bp: Heart,
@@ -52,6 +53,16 @@ export default function InsightsPage({
   params: Promise<{ memberId: string }>;
 }) {
   const { memberId } = use(params);
+  const access = useAccessibleMember(memberId);
+  if (access.loading) return <LoadingSpinner className="py-12" />;
+  if (!access.data) return <div><AppHeader title="Health Insights" showBack /><p className="p-4 text-sm text-muted-foreground">{access.error}</p></div>;
+  if (access.data.member.isShared) {
+    return <div><AppHeader title={`${access.data.member.name}'s Health`} showBack /><div className="p-4"><TrendsAndAIInsights members={[access.data.member]} preferredMemberId={memberId} /></div></div>;
+  }
+  return <OwnedInsightsPage memberId={memberId} />;
+}
+
+function OwnedInsightsPage({ memberId }: { memberId: string }) {
   const { member, isLoading: memberLoading } = useMember(memberId);
   const [selectedType, setSelectedType] = useState<MetricType>("bp");
   const { metrics, addMetric, deleteMetric } = useHealthMetrics(memberId, selectedType);

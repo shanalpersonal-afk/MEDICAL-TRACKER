@@ -23,6 +23,7 @@ import { useLocale } from "@/lib/i18n/use-locale";
 import { db } from "@/lib/db/dexie";
 import type { HealthRecord, Member } from "@/lib/db/schema";
 import { RELATION_LABELS } from "@/constants/config";
+import { useAccessibleMembers } from "./use-member-access";
 
 type Alert = {
   id: string;
@@ -33,7 +34,14 @@ type Alert = {
 };
 
 export default function FamilyPage() {
-  const { members, isLoading } = useMembers();
+  const { members: localMembers, isLoading } = useMembers();
+  const { members: accessibleMembers, userId, loading: accessLoading, error: accessError } = useAccessibleMembers();
+  const serverOwnedMembers = accessibleMembers.filter((member) => member.accessRole === "OWNER");
+  const sharedMembers = accessibleMembers.filter((member) => member.isShared);
+  const members = userId ? [
+    ...localMembers.filter((member) => member.user_id === userId),
+    ...serverOwnedMembers.filter((member) => !localMembers.some((local) => local.id === member.id)),
+  ] : localMembers;
   const { t } = useLocale();
 
   // Member-cap status — drives the "5 of 20" header. Optional; the page
@@ -175,7 +183,7 @@ export default function FamilyPage() {
     return "Everyone is on track today. Nice work.";
   })();
 
-  if (isLoading) {
+  if (isLoading || accessLoading) {
     return <LoadingSpinner className="py-12" />;
   }
 
@@ -300,6 +308,23 @@ export default function FamilyPage() {
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
           </Link>
         </div>
+
+        <section className="space-y-2 pt-4" aria-label="Shared with Me">
+          <h2 className="text-sm font-bold">Shared with Me</h2>
+          {accessError ? <p className="text-xs text-muted-foreground">{accessError}</p> : sharedMembers.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Profiles shared with your Gmail address will appear here.</p>
+          ) : sharedMembers.map((member) => (
+            <Link key={member.id} href={`/family/${member.id}`} className="flex items-center gap-3 rounded-xl bg-card border border-border/50 p-3 hover:bg-muted/30">
+              <MemberAvatar name={member.name} avatarUrl={member.avatar_url} size="md" />
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-sm truncate">{member.name}</p>
+                {member.sharedByName && <p className="text-xs text-muted-foreground truncate">Shared by {member.sharedByName}</p>}
+              </div>
+              <span className="rounded-full bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">{member.accessRole === "EDITOR" ? "Co-Manager" : "Viewer"}</span>
+              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+            </Link>
+          ))}
+        </section>
 
         {members.length <= 1 && (
           <div className="flex items-center gap-1.5 px-2.5 pt-3 text-[10.5px] text-muted-foreground font-medium">

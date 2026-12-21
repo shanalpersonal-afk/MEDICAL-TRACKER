@@ -1,6 +1,57 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
+import { getAuthenticatedUser } from "@/lib/auth/session";
+import { canWriteMember, getMemberAccessRole, memberAccessWhere, normalizeEmail } from "@/lib/auth/member-access";
+import { memberSchema } from "@/lib/utils/validators";
+
+export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await getAuthenticatedUser();
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const { id } = await params;
+    const member = await prisma.member.findFirst({
+      where: { id, ...memberAccessWhere(user.id, user.email) },
+      include: {
+        member_access: { where: { sharedWithEmail: normalizeEmail(user.email) }, select: { role: true } },
+        records: { where: { is_deleted: false }, orderBy: [{ visit_date: "desc" }, { created_at: "desc" }] },
+        medicines: { where: { is_deleted: false } },
+        user: { select: { name: true } },
+      },
+    });
+    if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const { member_access, records, medicines, user: owner, ...profile } = member;
+    const accessRole = profile.user_id === user.id ? "OWNER" : member_access[0].role;
+    return NextResponse.json({
+      member: { ...profile, accessRole, isShared: accessRole !== "OWNER", sharedByName: accessRole !== "OWNER" ? owner.name : null },
+      records,
+      medicines,
+    }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    console.error("GET member failed", error);
+    return NextResponse.json({ error: "Couldn't load profile." }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await getAuthenticatedUser();
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const { id } = await params;
+    const parsed = memberSchema.safeParse(await request.json().catch(() => null));
+    return await prisma.$transaction(async (tx) => {
+      const role = await getMemberAccessRole(user.id, user.email, id, tx);
+      if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      if (!parsed.success) return NextResponse.json({ error: "Invalid profile details" }, { status: 400 });
+      const { name, relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } = parsed.data;
+      await tx.member.update({ where: { id, is_deleted: false }, data: { name, relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } });
+      return NextResponse.json({ success: true });
+    });
+  } catch (error) {
+    console.error("PATCH member failed", error);
+    return NextResponse.json({ error: "Couldn't update profile." }, { status: 500 });
+  }
+}
 
 // Delete an owned member and all dependent rows in one transaction.
 export async function DELETE(

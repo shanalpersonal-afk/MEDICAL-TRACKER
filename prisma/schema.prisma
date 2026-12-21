@@ -87,11 +87,32 @@ model Member {
   health_metrics HealthMetric[]
   biomarker_readings BiomarkerReading[]
   trend_insight TrendInsight?
+  member_access MemberAccess[]
   incidents Incident[]
   care_home_shares CareHomeShare[]
 
   @@index([user_id])
   @@map("members")
+}
+
+enum MemberAccessRole {
+  VIEWER
+  EDITOR
+}
+
+model MemberAccess {
+  id                String           @id @default(uuid())
+  memberId          String
+  sharedWithEmail   String
+  role              MemberAccessRole
+  grantedByUserId   String
+  createdAt         DateTime         @default(now())
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, sharedWithEmail])
+  @@index([sharedWithEmail])
+  @@map("member_access")
 }
 
 model HealthRecord {

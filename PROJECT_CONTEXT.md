@@ -2,7 +2,7 @@
 
 ## Overview
 
-- Version 0.1.0 (forked MediFamily baseline).
+- Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
 - Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights now appears directly on each member profile, with prioritized biomarkers, cached clinical summaries and member-specific lab uploads. Prisma Client generated, UI decluttered and typecheck passing. Ready for local testing and Vercel deployment with the previously documented additive schema applied. Next feature is Milestone 3, Prescription-to-Medicines Long-Term vs. Short-Term.
 
@@ -228,3 +228,29 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Status: Version 0.1.0, `npm run typecheck` passed on the first attempt. Deterministic triage smoke checks passed for empty and single histories, abnormal priority, meaningful change, the 5% boundary, recovery, incompatible units, zero baselines and same-date results. Ready for local testing and Vercel deployment. Live browser, Neon and Gemini integration testing remains pending. Existing trends API, Prisma schema and saved reports were preserved. The triage categories use reference-based heuristics and require clinical interpretation.
 - Next steps: Test locally or push to GitHub/Vercel, including member-specific uploads, the empty state, mixed-unit charts, cached summary refresh and normal marker search. Then build Milestone 3: Prescription-to-Medicines Long-Term vs. Short-Term.
+
+## Per-person Gmail sharing (version 0.1.0)
+
+- Added `MemberAccess` and `MemberAccessRole` (`VIEWER`, `EDITOR`) to the existing Prisma schema. Each grant belongs to a single `Member`, records its granting user and creation date, and has a unique member/email pair. Emails are trimmed and lowercased before storage or lookup. Existing owners retain `OWNER` access and cannot grant access to their own email.
+- Added server-side `OWNER`/`EDITOR`/`VIEWER` authorization using the verified Google email from the Auth.js session. Viewers can read shared profiles, saved records and attachments available in Neon, biomarker trends and cached AI insights. Co-Managers can also update the profile, rename/delete records, save reviewed lab reports and request AI trend analysis. Only owners can grant or revoke Gmail access and delete a member. Existing temporary doctor `ShareLink` functionality is preserved.
+- Family / Care Circle lists owned profiles and a separate **Shared with Me** section with Viewer or Co-Manager badges and the owner's name. The owner profile includes a **Share Profile** dialog for entering a Gmail address, choosing a role, seeing existing grants and revoking access. Viewer screens hide upload, editing, deletion and AI generation controls.
+- Shared profiles and records are loaded from the scoped server APIs into component state. Shared record operations and reviewed biomarker saves go directly to Neon, so shared data does not enter the existing local sync cache. The standalone `/api/lab-insights` extraction route checks role whenever a member ID is provided. Direct member-profile, report and trend requests enforce their own authorization.
+
+| File | New or modified models, functions and UI |
+| --- | --- |
+| `prisma/schema.prisma` | `MemberAccess`, `MemberAccessRole`, additive `Member.member_access` relation |
+| `src/lib/auth/member-access.ts` | `normalizeEmail`, `memberAccessWhere`, `getMemberAccessRole`, `canWriteMember` |
+| `src/app/api/members/route.ts` | `GET` lists owned and individually shared members with access roles |
+| `src/app/api/members/[id]/route.ts` | `GET` returns authorized profile and records; `PATCH` permits owner/Co-Manager edits; existing owner-only `DELETE` retained |
+| `src/app/api/members/[id]/share/route.ts` | Owner-only `GET`, `POST`, `DELETE` grant management |
+| `src/app/api/members/[id]/records/[recordId]/route.ts` | Authorized record `GET`, title `PATCH` and soft-delete `DELETE` |
+| `src/app/api/lab-insights/route.ts`, `save/route.ts`, `trends/route.ts` | Member role checks for targeted extraction, reviewed report saves, trend reads and AI analysis/cache refresh |
+| `src/app/(app)/family/use-member-access.ts` | `useAccessibleMembers`, `useAccessibleMember` |
+| `src/app/(app)/family/page.tsx` | Owned profiles and Shared with Me section |
+| `src/app/(app)/family/[memberId]/page.tsx`, `edit/page.tsx`, `insights/page.tsx` | Access-aware member profile, editing and insights |
+| `src/app/(app)/family/[memberId]/share-profile-dialog.tsx`, `shared-member-profile.tsx` | Gmail grant modal and role-aware shared profile/report UI |
+| `src/app/(app)/lab-insights/page.tsx`, `trends-and-ai-insights.tsx` | Writable-member upload selection, shared report save, Viewer trend and cached insight controls |
+
+- Scope: The existing `/api/sync`, general record pages, and member/record/metric hooks are outside the authorized scan scope. The shared profile uses its own server-backed report view and save path. Original uploads that exist only in an owner's device cache are not remotely available. Co-Manager saves persist reviewed report content and biomarkers; original-file attachment storage and automatic vital creation for Co-Manager uploads await integration with the existing record/storage flow. General record screens and sync authorization have not been inspected or updated for per-person sharing.
+- Status: Version 0.1.0. Prisma Client generated successfully and `npm run typecheck` passed. Ready for `npx prisma db push` and family testing of the scoped sharing flows. No existing Neon data was changed and no schema push was run. Live OAuth, Neon and browser testing remain pending.
+- Next steps: Run `npx prisma db push` to apply the additive schema. Add family Gmail addresses to Google Cloud OAuth Test Users, test owner/Co-Manager/Viewer roles and revocation with separate accounts, then deploy to Vercel. With expanded scope, integrate MemberAccess into the existing sync, record and local storage flows and verify end-to-end original attachment access.

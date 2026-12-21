@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
+import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 import { buildBiomarkerReadings, buildReviewedLabRecord, reviewedLabReportSchema } from "@/lib/lab/review";
 
 const saveLabReportSchema = z.object({
@@ -24,13 +25,10 @@ export async function POST(request: NextRequest) {
     const recordFields = buildReviewedLabRecord(report);
     const readings = buildBiomarkerReadings(report, memberId, healthRecordId);
 
-    // Save the report and readings together, checking ownership on the server.
+    // Save the report and readings together, checking write access on the server.
     const result = await prisma.$transaction(async (tx) => {
-      const member = await tx.member.findFirst({
-        where: { id: memberId, user_id: authUser.userId, is_deleted: false },
-        select: { id: true },
-      });
-      if (!member) return { status: 403, error: "You can only save biomarkers for a member you own." };
+      const role = await getMemberAccessRole(authUser.userId, authUser.email, memberId, tx);
+      if (!canWriteMember(role)) return { status: 403, error: "Forbidden" };
 
       const existing = await tx.healthRecord.findUnique({
         where: { id: healthRecordId },

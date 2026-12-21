@@ -115,7 +115,7 @@ function BiomarkerTrendChart({ readings }: { readings: SavedBiomarkerReading[] }
 }
 
 export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
-  const [data, setData] = useState<MemberTrendData | null>(null);
+  const [data, setData] = useState<(MemberTrendData & { accessRole: "OWNER" | "EDITOR" | "VIEWER" }) | null>(null);
   const [error, setError] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
@@ -144,6 +144,7 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
 
   // AI is requested only on demand. Keep the previous cached result visible while refreshing.
   async function analyzeMemberTrends() {
+    if (!data || data.accessRole === "VIEWER") return;
     setIsAnalyzing(true);
     setError("");
     try {
@@ -177,10 +178,10 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
       <section className="rounded-2xl border border-dashed border-border bg-card p-5 text-center space-y-3">
         <FlaskConical className="mx-auto h-8 w-8 text-primary" />
         <h2 className="text-base font-bold">No saved biomarkers yet</h2>
-        <p className="text-sm text-muted-foreground">Upload a lab report to see this member’s results and track changes over time.</p>
-        <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
+        <p className="text-sm text-muted-foreground">{data.accessRole === "VIEWER" ? "Saved lab results will appear here when available." : "Upload a lab report to see this member’s results and track changes over time."}</p>
+        {data.accessRole !== "VIEWER" && <Link href={`/lab-insights?memberId=${encodeURIComponent(memberId)}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
           <Plus className="h-4 w-4" /> Upload First Lab Report
-        </Link>
+        </Link>}
       </section>
     );
   }
@@ -190,7 +191,7 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
   return (
     <section className="min-w-0 space-y-5" aria-label="Member lab insights">
       {/* Clinical summary comes first and uses the saved analysis until refreshed. */}
-      <ClinicalSummaryCard data={data} isAnalyzing={isAnalyzing} onAnalyze={analyzeMemberTrends} />
+      <ClinicalSummaryCard data={data} canAnalyze={data.accessRole !== "VIEWER"} isAnalyzing={isAnalyzing} onAnalyze={analyzeMemberTrends} />
       {error && <p role="alert" className="text-sm text-destructive">{error} <button className="underline" onClick={reloadMemberTrends}>Reload trends</button></p>}
       {/* Deterministic priority groups keep the latest out-of-range results visible. */}
       <div className="space-y-3">
@@ -209,7 +210,7 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
   );
 }
 
-function ClinicalSummaryCard({ data, isAnalyzing, onAnalyze }: { data: MemberTrendData; isAnalyzing: boolean; onAnalyze: () => void }) {
+function ClinicalSummaryCard({ data, canAnalyze, isAnalyzing, onAnalyze }: { data: MemberTrendData; canAnalyze: boolean; isAnalyzing: boolean; onAnalyze: () => void }) {
   const insight = data.insight;
   return (
     <section className="overflow-hidden rounded-2xl border border-teal-700/25 bg-card shadow-sm">
@@ -220,15 +221,15 @@ function ClinicalSummaryCard({ data, isAnalyzing, onAnalyze }: { data: MemberTre
             <p className="text-xs text-teal-100/80">{data.readingCount} saved {data.readingCount === 1 ? "reading" : "readings"}{insight ? ` · Analyzed ${new Date(insight.updatedAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}` : ""}</p>
           </div>
         </div>
-        <Button className="mt-4 w-full bg-white text-teal-950 hover:bg-teal-50 sm:w-auto" disabled={isAnalyzing} onClick={onAnalyze}>
+        {canAnalyze && <Button className="mt-4 w-full bg-white text-teal-950 hover:bg-teal-50 sm:w-auto" disabled={isAnalyzing} onClick={onAnalyze}>
           {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           {isAnalyzing ? "Analyzing results…" : insight ? "Refresh AI Analysis" : "Generate AI Analysis"}
-        </Button>
+        </Button>}
       </div>
       <div className="space-y-3 p-4">
-        {!insight ? <p className="text-sm text-muted-foreground">Generate an analysis of saved lab results, possible patterns and questions to discuss with your doctor.</p> : (
+        {!insight ? <p className="text-sm text-muted-foreground">{canAnalyze ? "Generate an analysis of saved lab results, possible patterns and questions to discuss with your doctor." : "A saved AI analysis will appear here once the profile owner or Co-Manager generates one."}</p> : (
           <>
-            {insight.isStale && <p className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">New or edited readings are available. Refresh to include the latest results.</p>}
+            {insight.isStale && <p className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">New or edited readings are available.{canAnalyze ? " Refresh to include the latest results." : " The saved summary may be out of date."}</p>}
             {([
               ["Possible correlations", insight.summary.correlations],
               ["Worsened", insight.summary.worsened],
