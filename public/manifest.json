@@ -1,7 +1,7 @@
 {
-  "name": "MediFamily - Family Health Record Manager",
-  "short_name": "MediFamily",
-  "description": "India's first offline-first, AI-powered family health record manager",
+  "name": "Family Health Hub",
+  "short_name": "Health Hub",
+  "description": "Private family medical hub for lab trends, prescriptions, vitals, and doctor visit briefs.",
   "start_url": "/home",
   "display": "standalone",
   "background_color": "#ffffff",

@@ -1,5 +1,15 @@
 # Project Context
 
+## Family Health Hub rebrand (version 0.1.0)
+
+Rebranded link preview and tab metadata, the PWA manifest, the login page logo alt text and sign-in copy, and related branding fields in metadata to **Family Health Hub**. The doctor brief PDF and app layout contain no MediFamily branding text to replace.
+
+**Status.** Typecheck passing. Ready to build and deploy.
+
+**Modified files.** `src/app/layout.tsx`, `public/manifest.json`, `src/app/(auth)/login/page.tsx`, `PROJECT_CONTEXT.md`.
+
+**Next steps.** Push to GitHub/Vercel, verify the WhatsApp link preview, then proceed with Option 3 WhatsApp PDF Share if desired.
+
 ## Overview
 
 - Version 0.1.0 completes Option 2, the Visual Month-by-Month Medical Timeline. Typecheck passes. Ready for the production build and Vercel deployment.

@@ -17,10 +17,10 @@ const fraunces = Fraunces({
 
 export const metadata: Metadata = {
   // 53 chars · contains exact 5-word phrase "Family Health Record App India"
-  title: "Family Health Record App India — MediFamily Free",
+  title: "Family Health Hub",
   // 159 chars · exact phrase appears as the first 5 words
   description:
-    "Family health record app India families love. MediFamily stores prescriptions, scans lab reports with AI, sets medicine reminders. Free, offline, Hindi+English.",
+    "Private family medical hub for lab trends, prescriptions, vitals, and doctor visit briefs.",
   keywords: [
     "family health record app India", "family health record app",
     "MediFamily", "medi family", "family health app india", "health records app",
@@ -31,23 +31,23 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "Sandeep Pandey" }],
   creator: "Sandeep Pandey",
-  publisher: "MediFamily",
+  publisher: "Family Health Hub",
   manifest: "/manifest.json",
   // Icons handled by file-based metadata: src/app/{icon,apple-icon,favicon}.{png,ico}
   // Don't declare explicit icons here — that overrides Next.js's automatic file pickup.
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "MediFamily",
+    title: "Family Health Hub",
   },
   alternates: {
     canonical: "https://medifamily.in",
   },
   openGraph: {
-    title: "Family Health Record App India — MediFamily",
-    description: "Family health record app India families trust. MediFamily stores prescriptions, scans lab reports with AI, sets medicine reminders. Free and offline.",
+    title: "Family Health Hub",
+    description: "Private family medical hub for lab trends, prescriptions, vitals, and doctor visit briefs.",
     url: "https://medifamily.in",
-    siteName: "MediFamily",
+    siteName: "Family Health Hub",
     type: "website",
     locale: "en_IN",
     images: [
@@ -55,14 +55,14 @@ export const metadata: Metadata = {
         url: "/og-logo.png",
         width: 1200,
         height: 630,
-        alt: "MediFamily — Family Health Record App India",
+        alt: "Family Health Hub",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Family Health Record App India — MediFamily",
-    description: "Family health record app India families trust. Prescriptions, lab reports, medicines — for the whole family. Works offline.",
+    title: "Family Health Hub",
+    description: "Private family medical hub for lab trends, prescriptions, vitals, and doctor visit briefs.",
     images: ["/og-logo.png"],
   },
   robots: {

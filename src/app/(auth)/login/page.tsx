@@ -32,7 +32,7 @@ export default function LoginPage() {
         <div className="mx-auto">
           <Image
             src="/logo.png"
-            alt="MediFamily — Family Health Record App for India"
+            alt="Family Health Hub"
             width={240}
             height={72}
             className="mx-auto object-contain"
@@ -44,7 +44,7 @@ export default function LoginPage() {
           Family health record app for India
         </h1>
         <p className="text-xs text-muted-foreground px-2">
-          Sign in to MediFamily — store prescriptions, scan lab reports,
+          Sign in to Family Health Hub — store prescriptions, scan lab reports,
           and track medicines for your whole family. Free, offline, in
           Hindi &amp; English.
         </p>
