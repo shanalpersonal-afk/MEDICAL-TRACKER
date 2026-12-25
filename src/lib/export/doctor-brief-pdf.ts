@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { VITAL_CONFIG, type VitalReading } from "@/app/api/members/[id]/vitals/vitals-model";
+import { readMedicalBaseline, type MedicalBaseline } from "@/app/api/members/medical-baseline";
 import type { HealthRecord, Member } from "@/lib/db/schema";
 import { classifyMemberBiomarkers, type MemberTrendData } from "@/lib/lab/trends";
 import { readDiagnosticDetails } from "./diagnostic-details";
@@ -25,7 +26,7 @@ export function classifyBriefMarkers(trends: MemberTrendData) {
 export type BriefRecord = HealthRecord & { specialty?: string | null };
 
 type DoctorBrief = {
-  member: Member;
+  member: Member & Partial<MedicalBaseline>;
   medicines: BriefMedicine[];
   records: BriefRecord[];
 } & (
@@ -105,6 +106,19 @@ export function createDoctorBriefPdf(brief: DoctorBrief) {
     doc.line(margin, y, margin + width, y);
     y += 4;
     writeText(title, 13, true, "#09665f");
+  }
+
+  // Both brief formats show the same history before any specialty filtering.
+  function writeMedicalBaseline() {
+    const { allergies, chronicConditions, pastSurgeries } = readMedicalBaseline(member);
+    section("Medical Baseline");
+    if (allergies.length) {
+      writeText(`Allergies: ${allergies.join(", ")}`, 11, true, "#b42318");
+    } else {
+      writeText("No known allergies reported");
+    }
+    if (chronicConditions.length) writeText(`Chronic Conditions: ${chronicConditions.join(", ")}`);
+    if (pastSurgeries.length) writeText(`Past Surgeries: ${pastSurgeries.join(", ")}`);
   }
 
   // Wrap each column independently and keep short rows together across page breaks.
@@ -307,6 +321,7 @@ export function createDoctorBriefPdf(brief: DoctorBrief) {
     writeText(member.name, 21, true);
   }
   writeText(`Age ${patientAge(member.date_of_birth, today)}    |    Blood group ${member.blood_group || "Unknown"}    |    Generated ${formatDate(today)}`);
+  writeMedicalBaseline();
 
   const active = medicines.filter(med => med.isActive && med.courseType === "long_term");
   if (brief.specialty !== undefined) {

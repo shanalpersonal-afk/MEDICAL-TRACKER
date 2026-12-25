@@ -46,7 +46,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       if (!parsed.success) return NextResponse.json({ error: "Invalid profile details" }, { status: 400 });
       const member = await tx.member.findUniqueOrThrow({ where: { id }, select: { selfUserId: true } });
       const { name, relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } = parsed.data;
-      await tx.member.update({ where: { id, is_deleted: false }, data: { name, relation: member.selfUserId ? "self" : relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } });
+      // Keep the existing profile editor and Medical Baseline in sync.
+      await tx.member.update({
+        where: { id, is_deleted: false },
+        data: {
+          name, relation: member.selfUserId ? "self" : relation, date_of_birth, blood_group, gender,
+          allergies, chronic_conditions, chronicConditions: chronic_conditions,
+          emergency_contact_name, emergency_contact_phone, avatar_url,
+        },
+      });
       return NextResponse.json({ success: true });
     }, { isolationLevel: "Serializable" });
   } catch (error) {

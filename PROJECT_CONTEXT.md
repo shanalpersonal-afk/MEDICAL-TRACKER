@@ -2,6 +2,7 @@
 
 ## Overview
 
+- Version 0.1.0 adds Medical Baseline to member profiles, all Doctor Visit PDFs and AI Clinical Summary context. Run `npx prisma db push` before deploying to Vercel.
 - Version 0.1.0 includes a one-time structured record backfill. Typecheck passing, ready to run locally against Neon. See the Terminal commands below.
 - Version 0.1.0 now saves structured lab and diagnostic report details alongside prescription and OPD records. Typecheck passing, ready to push and test.
 - Version 0.1.0 supports prescription and OPD uploads with zero medicines, structured visit details and manual file saving after extraction errors. Typecheck passing. Ready for `npx prisma db push`, GitHub/Vercel deployment and live testing.
@@ -732,3 +733,22 @@ Added `scripts/backfill-structured-records.ts` to populate missing structured da
    ```
 
 The summary reports `updatedLabCount`, `updatedOtherCount`, `skippedCount` and `failedCount`. A rerun selects only rows still missing structured data.
+
+## Medical Baseline (version 0.1.0)
+
+Owned and shared profiles show allergies, chronic conditions and past surgeries at the top of Insights. Owners and Editors can add custom entries, select common suggestions and remove entries in the modal. Empty profiles show a single Add button for writers. Viewers see saved entries only.
+
+| File | Changes |
+| --- | --- |
+| `prisma/schema.prisma` | Added `Member.chronicConditions` and `Member.pastSurgeries` as `String[] @default([])`. Reused the existing `Member.allergies` with the same type and default. Retained `chronic_conditions` for existing profiles. |
+| `src/app/api/members/medical-baseline.ts` | `readMedicalBaseline` reads legacy conditions when the new list is empty. `normalizeBaselineEntries` trims entries, removes blanks and deduplicates case-insensitively. |
+| `src/app/api/members/[id]/baseline/route.ts` | New `PATCH /api/members/[id]/baseline` checks `getMemberAccessRole` inside the write transaction. OWNER and EDITOR can update individual lists. VIEWER receives 403. |
+| `src/app/api/members/[id]/route.ts` | The existing GET includes the new fields. Both PATCH routes keep `chronicConditions` and `chronic_conditions` synchronized. |
+| `src/app/(app)/family/[memberId]/medical-baseline.tsx` | `MedicalBaselineStrip`, `openBaselineEditor` and `saveMedicalBaseline` handle display, editing and saving. |
+| `src/app/(app)/family/[memberId]/page.tsx` and `src/app/(app)/family/[memberId]/shared-member-profile.tsx` | Use the authorized server profile for the strip and export and refresh Insights after a baseline change. |
+| `src/lib/export/doctor-brief-pdf.ts` | `createDoctorBriefPdf` calls `writeMedicalBaseline` directly below the patient header in full and focused briefs. Allergies appear in red or show “No known allergies reported”. Empty conditions and surgeries are omitted. |
+| `src/app/api/lab-insights/trends/route.ts` | `loadMemberTrendHistory` selects the baseline. `buildComprehensiveMemberContext` includes all three lists for Gemini and `hashMemberClinicalHistory` detects changes to cached inputs. |
+
+**Status.** Version 0.1.0. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Ready for `npx prisma db push` and Vercel deployment. Mocked API checks covered permissions, validation, normalization and partial updates. Local checks verified both PDF formats and the AI context and cache hash.
+
+**Next steps.** Run `npx prisma db push` to add the two columns to Neon, then push to GitHub and deploy to Vercel. Test adding and editing baseline entries, verify Viewer access, export both PDF formats and refresh the AI Clinical Summary. Live browser, Neon and Gemini testing remain pending.

@@ -67,6 +67,8 @@ model Member {
   gender                  String   @default("")
   allergies               String[] @default([])
   chronic_conditions      String[] @default([])
+  chronicConditions       String[] @default([])
+  pastSurgeries           String[] @default([])
   emergency_contact_name  String?
   emergency_contact_phone String?
   avatar_url              String?

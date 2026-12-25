@@ -31,6 +31,8 @@ import { ShareProfileDialog } from "./share-profile-dialog";
 import { SharedMemberProfile } from "./shared-member-profile";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 import { ExportPdfButton } from "./export-pdf-button";
+import { MedicalBaselineStrip } from "./medical-baseline";
+import { readMedicalBaseline } from "@/app/api/members/medical-baseline";
 import { MemberMedicines } from "./member-medicines";
 import { useSpecialtyFilter } from "./specialty-filters";
 
@@ -67,6 +69,8 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
   const homeVitals = useHomeVitals(memberId);
   const { member: localMember, isLoading } = useMember(memberId);
   const member = localMember?.user_id === serverData.member.user_id ? localMember : serverData.member;
+  // Use the authorized server profile for the latest baseline, even with a local member cache.
+  const baseline = readMedicalBaseline(serverData.member);
   const { deleteMember } = useMembers();
   const { records: localRecords, isLoading: recordsLoading } = useRecords(memberId);
   const records: MemberHealthRecord[] = [
@@ -182,7 +186,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mt-2">
-          <ExportPdfButton member={member} records={records} />
+          <ExportPdfButton member={serverData.member} records={records} />
           {serverData.member.accessRole === "OWNER" && <ShareProfileDialog memberId={memberId} memberName={member.name} />}
         </div>
       </div>
@@ -191,7 +195,11 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         <MemberProfileTabs activeTab={activeTab} onSelectTab={setActiveTab} />
         <div hidden={activeTab !== "medicines"}><MemberMedicines memberId={memberId} canWrite={serverData.member.accessRole === "OWNER"} onSaved={reload} /></div>
         <div hidden={activeTab !== "vitals"} className="space-y-3"><div className="w-fit rounded-xl bg-foreground"><LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} /></div><HomeVitalsCard data={homeVitals} canWrite /></div>
-        <div hidden={activeTab !== "insights"}><MemberBiomarkerInsights key={memberId} memberId={memberId} /></div>
+        <div hidden={activeTab !== "insights"}>
+          <MedicalBaselineStrip memberId={memberId} baseline={baseline}
+            canWrite={serverData.member.accessRole === "OWNER"} reload={reload} />
+          <MemberBiomarkerInsights key={JSON.stringify(baseline)} memberId={memberId} />
+        </div>
         <section hidden={activeTab !== "records"} className="space-y-4">
           <div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><input aria-label="Search records" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records" className="w-full h-11 rounded-xl border bg-background pl-10 pr-4 text-sm" /></div>
         {/* Quick access to the most recent medical record. */}

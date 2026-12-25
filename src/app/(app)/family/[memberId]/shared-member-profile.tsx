@@ -10,6 +10,8 @@ import type { AccessibleMember, MemberHealthRecord } from "../use-member-access"
 import { MemberRecordCard } from "./member-record-card";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 import { ExportPdfButton } from "./export-pdf-button";
+import { MedicalBaselineStrip } from "./medical-baseline";
+import { readMedicalBaseline } from "@/app/api/members/medical-baseline";
 import { MemberMedicines } from "./member-medicines";
 import { useSpecialtyFilter } from "./specialty-filters";
 
@@ -20,6 +22,7 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
   const [activeTab, setActiveTab] = useState<MemberProfileTab>("insights");
   const [search, setSearch] = useState("");
   const canWrite = member.accessRole === "EDITOR";
+  const baseline = readMedicalBaseline(member);
   const { pills, filteredItems } = useSpecialtyFilter(records);
   const filtered = [...filteredItems].sort((a, b) => (b.visit_date || b.created_at).localeCompare(a.visit_date || a.created_at)).filter((record) => [record.title, record.doctor_name, record.diagnosis, record.hospital_name, record.notes].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())));
 
@@ -40,8 +43,6 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
           <div className="text-sm text-white/80 space-y-1">
             <p>{records.length} records</p>
             {member.blood_group && <p>Blood group {member.blood_group}</p>}
-            {member.allergies.length > 0 && <p>Allergies · {member.allergies.join(", ")}</p>}
-            {member.chronic_conditions.length > 0 && <p>Conditions · {member.chronic_conditions.join(", ")}</p>}
           </div>
           {canWrite && <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -58,7 +59,10 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
         <MemberProfileTabs activeTab={activeTab} onSelectTab={setActiveTab} />
         <div hidden={activeTab !== "medicines"}><MemberMedicines key={`${member.id}-${member.accessRole}`} memberId={member.id} canWrite={canWrite} onSaved={reload} /></div>
         <div hidden={activeTab !== "vitals"} className="space-y-3">{canWrite && <div className="w-fit rounded-xl bg-foreground"><LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} /></div>}<HomeVitalsCard data={homeVitals} canWrite={canWrite} /></div>
-        <div hidden={activeTab !== "insights"}><MemberBiomarkerInsights key={`${member.id}-${member.accessRole}`} memberId={member.id} /></div>
+        <div hidden={activeTab !== "insights"}>
+          <MedicalBaselineStrip memberId={member.id} baseline={baseline} canWrite={canWrite} reload={reload} />
+          <MemberBiomarkerInsights key={`${member.accessRole}-${JSON.stringify(baseline)}`} memberId={member.id} />
+        </div>
 
         <section hidden={activeTab !== "records"} className="space-y-3">
           <h2 className="text-base font-bold">Records &amp; Timeline ({records.length})</h2>
