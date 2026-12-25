@@ -9,6 +9,7 @@ export interface ExtractedMedicine {
   name: string;
   dosage?: string;
   frequency?: Frequency;
+  timing?: string;
   duration?: string;
   before_food: boolean;
 }
@@ -209,6 +210,7 @@ export async function extractPrescription(
         name: m.name || "",
         dosage: m.dosage || undefined,
         frequency: m.frequency || undefined,
+        timing: m.timing ?? "",
         duration: m.duration || undefined,
         before_food: m.before_food ?? false,
       })),
@@ -229,6 +231,7 @@ export interface ReviewedPrescriptionMedicine {
   name: string;
   dosage: string;
   frequency: string;
+  timing: string;
   durationText: string;
   courseType: PrescriptionCourseType;
 }
@@ -307,7 +310,7 @@ export async function extractMemberPrescription(memberId: string, file: File): P
       result[field] = [...new Set([...result[field], ...page[field]])];
     }
     for (const medicine of page.medicines) {
-      const key = [medicine.name, medicine.dosage, medicine.frequency, medicine.durationText]
+      const key = [medicine.name, medicine.dosage, medicine.frequency, medicine.timing ?? "", medicine.durationText]
         .map((value) => value.trim().toLowerCase()).join("|");
       if (!medicineKeys.has(key)) {
         medicineKeys.add(key);

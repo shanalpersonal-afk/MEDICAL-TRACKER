@@ -16,6 +16,20 @@ const visitDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) =
 });
 const clinicalTextSchema = z.string().trim().max(10000);
 const clinicalListSchema = z.array(clinicalTextSchema).default([]).transform((entries) => entries.filter(Boolean));
+const medicineText = z.string().trim().max(240);
+const medicineFields = z.object({
+  name: medicineText.min(1),
+  dosage: medicineText,
+  frequency: medicineText,
+  timing: medicineText.nullish(),
+  durationText: medicineText,
+  courseType: courseTypeSchema,
+});
+const editMedicineSchema = medicineFields.extend({
+  doctorName: medicineText.nullable(),
+  specialty: z.union([z.enum(prescriptionSpecialties), z.literal("")]).nullable(),
+}).partial().strict().refine((fields) => Object.keys(fields).length > 0);
+
 const savePrescriptionSchema = z.object({
   id: z.string().uuid(),
   source: z.enum(["prescription", "manual"]),
@@ -31,13 +45,7 @@ const savePrescriptionSchema = z.object({
   testsAdvised: clinicalListSchema,
   instructions: clinicalListSchema,
   followUpDate: z.union([visitDateSchema, z.literal("")]).default(""),
-  medicines: z.array(z.object({
-    name: z.string().trim().min(1).max(240),
-    dosage: z.string().trim().max(240),
-    frequency: z.string().trim().max(240),
-    durationText: z.string().trim().max(240),
-    courseType: courseTypeSchema,
-  })).max(100),
+  medicines: z.array(medicineFields).max(100),
 });
 
 // Compare JSON values independently of PostgreSQL's key ordering on save retries.
@@ -69,10 +77,11 @@ export async function GET(_request: NextRequest, { params }: Context) {
         name: row.name,
         dosage: row.dosage ?? "",
         frequency: row.frequency ?? "",
+        timing: row.timing ?? "",
         durationText: row.duration ?? "",
         courseType: row.courseType === "short_term" ? "short_term" : "long_term",
         isActive: row.is_active,
-        specialty: row.specialty ?? row.record.specialty,
+        specialty: (row.specialty ?? row.record.specialty) || null,
         doctorName: row.doctorName ?? row.record.doctor_name ?? "",
         prescribedDate: row.prescribedDate ?? row.record.visit_date ?? row.start_date ?? "",
         visitSummary: row.record.notes ?? "",
@@ -117,6 +126,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         name: medicine.name,
         dosage: medicine.dosage || null,
         frequency: medicine.frequency || null,
+        timing: medicine.timing || null,
         duration: medicine.durationText || null,
         courseType: medicine.courseType,
         specialty,
@@ -131,9 +141,9 @@ export async function POST(request: NextRequest, { params }: Context) {
         }
         const savedMedicines = await tx.medicine.findMany({
           where: { record_id: recordId, member_id: id },
-          select: { name: true, dosage: true, frequency: true, duration: true, courseType: true, doctorName: true, prescribedDate: true, specialty: true },
+          select: { name: true, dosage: true, frequency: true, timing: true, duration: true, courseType: true, doctorName: true, prescribedDate: true, specialty: true },
         });
-        const medicineSignatures = (rows: typeof savedMedicines) => rows.map((row) => JSON.stringify([row.name, row.dosage, row.frequency, row.duration, row.courseType, row.doctorName, row.prescribedDate, row.specialty])).sort();
+        const medicineSignatures = (rows: typeof savedMedicines) => rows.map((row) => JSON.stringify([row.name, row.dosage, row.frequency, row.timing, row.duration, row.courseType, row.doctorName, row.prescribedDate, row.specialty])).sort();
         if (existing.specialty !== specialty) {
           return NextResponse.json({ error: "This prescription was already saved with a different specialty." }, { status: 409 });
         }
@@ -185,12 +195,14 @@ export async function POST(request: NextRequest, { params }: Context) {
   }
 }
 
-async function changeMedicineStatus(request: NextRequest, { params }: Context, action: "stop" | "delete") {
+async function updateMemberMedicine(request: NextRequest, { params }: Context, method: "PATCH" | "DELETE") {
   try {
     const user = await getAuthenticatedUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await params;
     const medicineId = request.nextUrl.searchParams.get("medicineId");
+    const isEdit = method === "PATCH" && request.body !== null;
+    const edit = isEdit ? editMedicineSchema.safeParse(await request.json().catch(() => null)) : undefined;
     return await prisma.$transaction(async (tx) => {
       if (!canWriteMember(await getMemberAccessRole(user.id, user.email, id, tx))) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -198,25 +210,41 @@ async function changeMedicineStatus(request: NextRequest, { params }: Context, a
       if (!medicineId) return NextResponse.json({ error: "Choose a medicine." }, { status: 400 });
       const medicine = await tx.medicine.findFirst({ where: { id: medicineId, member_id: id } });
       if (!medicine) return NextResponse.json({ error: "Medicine not found." }, { status: 404 });
-      if (action === "stop" && (medicine.is_deleted || medicine.courseType !== "long_term")) {
-        return NextResponse.json({ error: "Only long-term medicines can be stopped." }, { status: 400 });
+
+      // A bodyless PATCH stops a long-term medicine. An edit changes only the supplied fields.
+      if (edit) {
+        if (!edit.success) return NextResponse.json({ error: "Check the medicine details." }, { status: 400 });
+        if (medicine.is_deleted) return NextResponse.json({ error: "Medicine not found." }, { status: 404 });
+        const { durationText, timing, doctorName, specialty, ...fields } = edit.data;
+        await tx.medicine.update({ where: { id: medicine.id }, data: {
+          ...fields,
+          duration: durationText === undefined ? undefined : durationText || null,
+          timing: timing === undefined ? undefined : timing || null,
+          // An explicit blank overrides the linked visit's doctor or specialty.
+          doctorName: doctorName === null ? "" : doctorName,
+          specialty: specialty === null ? "" : specialty,
+        } });
+      } else {
+        if (method === "PATCH" && (medicine.is_deleted || medicine.courseType !== "long_term")) {
+          return NextResponse.json({ error: "Only long-term medicines can be stopped." }, { status: 400 });
+        }
+        await tx.medicine.update({ where: { id: medicine.id }, data: {
+          is_active: false,
+          ...(method === "DELETE" ? { is_deleted: true } : {}),
+        } });
       }
-      await tx.medicine.update({ where: { id: medicine.id }, data: {
-        is_active: false,
-        ...(action === "delete" ? { is_deleted: true } : {}),
-      } });
       return NextResponse.json({ success: true }, { headers: privateHeaders });
     }, { isolationLevel: "Serializable" });
   } catch (error) {
-    console.error("Change medicine status failed", error);
+    console.error("Update member medicine failed", error);
     return NextResponse.json({ error: "Couldn't update medicine. Please try again." }, { status: 500 });
   }
 }
 
 export function PATCH(request: NextRequest, context: Context) {
-  return changeMedicineStatus(request, context, "stop");
+  return updateMemberMedicine(request, context, "PATCH");
 }
 
 export function DELETE(request: NextRequest, context: Context) {
-  return changeMedicineStatus(request, context, "delete");
+  return updateMemberMedicine(request, context, "DELETE");
 }

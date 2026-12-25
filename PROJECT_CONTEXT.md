@@ -1,5 +1,22 @@
 # Project Context
 
+## Medicine timing and editing (version 0.1.0)
+
+Prescription review now lets users correct Gemini's timing for each medicine. The shared Add Medicine and Edit Medicine modal supports custom times and quick-tap chips for Morning, Afternoon, Evening, Bedtime, Empty Stomach, Before Food and After Food. Time selections combine with an ampersand. A single food instruction can follow, as in `Morning & Night • After Food`. Medicine cards show a timing pill when populated. Owners and Editors can edit medicines. Viewers have read-only access.
+
+| File | Changes |
+| --- | --- |
+| `prisma/schema.prisma` | Added nullable `Medicine.timing String?`. Existing rows can retain null. |
+| `src/app/api/extract/prescription/timing.ts` | Added shared `medicineTimingInstructions` for BBF, AC, PC, HS, three-part schedules and explicit times. |
+| `src/app/api/extract/prescription/route.ts`, `src/app/api/extract/route.ts` | Both POST handlers request timing from Gemini and return an empty string for missing timing. |
+| `src/lib/ai/extract-prescription.ts` | Updated `ExtractedMedicine`, `ReviewedPrescriptionMedicine` and `extractMemberPrescription` to carry timing and distinguish different schedules during page merging. |
+| `src/app/api/members/[id]/medicines/route.ts` | GET returns timing. POST and `savePrescriptionSchema` include timing in storage and retry checks. PATCH uses `editMedicineSchema` and `updateMemberMedicine` to update supplied fields for the requested medicine. A bodyless PATCH still stops a long-term medicine. DELETE soft-deletes. Writes check `getMemberAccessRole` and return 403 for VIEWER. |
+| `src/app/(app)/family/[memberId]/member-medicines.tsx` | `MemberMedicines`, `MedicineEditor`, `MedicineFields`, `MedicineTimingInput`, `TimingChip`, `openMedicineEditor` and `saveMedicineEditor` handle cards, review and modal editing. Edits send only changed fields. |
+
+**Status.** Version 0.1.0. `npx prisma generate` passed. `npm run typecheck` passed on the second attempt after narrowing the legacy extraction response to an array. Mocked checks covered extraction, permissions, save retries, edits, stopping, deletion and chip toggling. Ready for schema sync and Vercel deployment. Live browser, Gemini and Neon checks remain pending.
+
+**Next steps.** Run `npx prisma db push` to add the nullable timing column to Neon before deploying. Then run `npm run build` and push to GitHub for Vercel deployment. Verify prescription review, custom times, editing both course types and Viewer access. The schema push is still required.
+
 ## Family Health Hub rebrand (version 0.1.0)
 
 Rebranded link preview and tab metadata, the PWA manifest, the login page logo alt text and sign-in copy, and home screen branding to **Family Health Hub**. The doctor brief PDF and app layout contain no visible MediFamily branding text to replace.

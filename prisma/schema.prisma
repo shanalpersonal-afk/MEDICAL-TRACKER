@@ -201,6 +201,7 @@ model Medicine {
   name        String
   dosage      String?
   frequency   String?
+  timing      String?
   duration    String?
   courseType  String   @default("long_term")
   doctorName  String?

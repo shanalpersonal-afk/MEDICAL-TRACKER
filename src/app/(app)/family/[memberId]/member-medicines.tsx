@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ChevronDown, Pill, Plus, ScanLine, Upload } from "lucide-react";
+import { ChevronDown, Clock3, Pill, Plus, ScanLine, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -25,7 +25,7 @@ type SavedMedicine = ReviewedPrescriptionMedicine & {
 type PrescriptionReview = ReviewedPrescription & { id: string; source: "prescription" | "manual"; manualFileEntry: boolean };
 
 const emptyMedicine = (): ReviewedPrescriptionMedicine => ({
-  name: "", dosage: "", frequency: "", durationText: "", courseType: "long_term",
+  name: "", dosage: "", frequency: "", timing: "", durationText: "", courseType: "long_term",
 });
 
 function createPrescriptionReview(source: PrescriptionReview["source"], prescription?: ReviewedPrescription): PrescriptionReview {
@@ -47,6 +47,144 @@ function createPrescriptionReview(source: PrescriptionReview["source"], prescrip
   };
 }
 
+const timesOfDay = ["Morning", "Afternoon", "Evening", "Night", "Bedtime"];
+const foodInstructions = ["Empty Stomach", "Before Food", "After Food"];
+
+function MedicineTimingInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  // Join times with an ampersand and separate the food instruction with a dot.
+  // Keep custom times intact and allow a food instruction on its own.
+  const parts = value.split(/\s*•\s*/);
+  const lastPart = parts[parts.length - 1].trim();
+  const food = foodInstructions.find((label) => label.toLowerCase() === lastPart.toLowerCase())
+    ?? (/^(before|after) (breakfast|lunch|dinner)$/i.test(lastPart) ? lastPart : undefined);
+  const timeText = (food ? parts.slice(0, -1) : parts).join(" • ");
+  const times = timeText.split(/\s*&\s*/).map((time) => time.trim()).filter(Boolean);
+
+  function toggleTimeOfDay(label: string) {
+    const remaining = times.filter((time) => time.toLowerCase() !== label.toLowerCase());
+    if (remaining.length === times.length) remaining.push(label);
+    const ordered = timesOfDay.filter((time) => remaining.includes(time));
+    const custom = remaining.filter((time) => !timesOfDay.includes(time));
+    const updatedTimes = [...custom, ...ordered].join(" & ");
+    onChange([updatedTimes, food].filter(Boolean).join(" • "));
+  }
+
+  return <div className="space-y-2">
+    <label className="block text-sm font-medium space-y-1">
+      Timing
+      <Input maxLength={240} value={value} placeholder="8:00 AM • Before Food" onChange={(event) => onChange(event.target.value)} />
+    </label>
+    <div className="flex flex-wrap gap-1.5">
+      {timesOfDay.filter((label) => label !== "Night" || times.includes(label)).map((label) => <TimingChip key={label} label={label}
+        selected={times.some((time) => time.toLowerCase() === label.toLowerCase())}
+        onClick={() => toggleTimeOfDay(label)} />)}
+    </div>
+    <div className="flex flex-wrap gap-1.5">
+      {foodInstructions.map((label) => <TimingChip key={label} label={label} selected={food === label}
+        onClick={() => onChange([times.join(" & "), food === label ? "" : label].filter(Boolean).join(" • "))} />)}
+    </div>
+  </div>;
+}
+
+function TimingChip({ label, selected, onClick }: { label: string; selected: boolean; onClick: () => void }) {
+  return <button type="button" aria-pressed={selected} onClick={onClick}
+    className="min-h-9 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-muted aria-pressed:border-teal-600 aria-pressed:bg-teal-600/15 aria-pressed:text-teal-800 dark:aria-pressed:text-teal-200">
+    {label}
+  </button>;
+}
+
+function MedicineFields({ medicine, onChange }: {
+  medicine: ReviewedPrescriptionMedicine;
+  onChange: (update: Partial<ReviewedPrescriptionMedicine>) => void;
+}) {
+  return <>
+    <label className="block text-sm font-medium space-y-1">Name<Input required maxLength={240} value={medicine.name} onChange={(event) => onChange({ name: event.target.value })} /></label>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <label className="block text-sm font-medium space-y-1">Dosage<Input maxLength={240} value={medicine.dosage} onChange={(event) => onChange({ dosage: event.target.value })} /></label>
+      <label className="block text-sm font-medium space-y-1">Frequency<Input maxLength={240} value={medicine.frequency} onChange={(event) => onChange({ frequency: event.target.value })} /></label>
+    </div>
+    <MedicineTimingInput value={medicine.timing ?? ""} onChange={(timing) => onChange({ timing })} />
+    <label className="block text-sm font-medium space-y-1">Duration<Input maxLength={240} value={medicine.durationText} onChange={(event) => onChange({ durationText: event.target.value })} /></label>
+    <fieldset className="space-y-1">
+      <legend className="text-sm font-medium">Medicine course</legend>
+      <div className="grid grid-cols-2 gap-1.5">
+        {([ ["long_term", "Long-Term Ongoing"], ["short_term", "Short-Term Visit"] ] as const).map(([value, label]) => <Button key={value} size="sm" type="button" variant={medicine.courseType === value ? "default" : "outline"} className="h-auto min-h-11 whitespace-normal px-2" aria-pressed={medicine.courseType === value} onClick={() => onChange({ courseType: value })}>{label}</Button>)}
+      </div>
+    </fieldset>
+  </>;
+}
+
+type MedicineDraft = Omit<PrescriptionReview, "specialty"> & { specialty: string };
+
+function getEditableMedicineFields(draft: MedicineDraft) {
+  return { ...draft.medicines[0], doctorName: draft.doctorName, specialty: draft.specialty };
+}
+
+function MedicineEditor({ editing, draft, busy, onChange, onSave, onCancel }: {
+  editing: boolean;
+  draft: MedicineDraft;
+  busy: boolean;
+  onChange: (draft: MedicineDraft) => void;
+  onSave: (event: FormEvent) => void;
+  onCancel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  return <dialog ref={dialog} aria-labelledby="medicine-editor-title"
+    className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg rounded-2xl border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/50"
+    onCancel={(event) => {
+      event.preventDefault();
+      if (!busy) onCancel();
+    }}>
+    <form onSubmit={onSave}>
+      <h3 id="medicine-editor-title" className="border-b px-5 py-4 text-lg font-bold">
+        {editing ? "Edit Medicine" : "Add Medicine"}
+      </h3>
+      <fieldset disabled={busy} className="space-y-3 p-5">
+        <MedicineFields medicine={draft.medicines[0]} onChange={(update) =>
+          onChange({ ...draft, medicines: [{ ...draft.medicines[0], ...update }] })} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-medium space-y-1">
+            Doctor name
+            <Input maxLength={240} value={draft.doctorName} onChange={(event) => onChange({ ...draft, doctorName: event.target.value })} />
+          </label>
+          <label className="block text-sm font-medium space-y-1">
+            Specialty
+            <select className="block h-11 w-full rounded-md border bg-background px-3 text-sm"
+              value={draft.specialty}
+              onChange={(event) => onChange({ ...draft, specialty: event.target.value })}>
+              <option value="">Unspecified</option>
+              {draft.specialty && !prescriptionSpecialties.some((label) => label === draft.specialty) &&
+                <option>{draft.specialty}</option>}
+              {prescriptionSpecialties.map((label) => <option key={label}>{label}</option>)}
+            </select>
+          </label>
+        </div>
+        {!editing && <>
+          <label className="block text-sm font-medium space-y-1">
+            Visit date
+            <Input type="date" required value={draft.visitDate} onChange={(event) => onChange({ ...draft, visitDate: event.target.value })} />
+          </label>
+          <label className="block text-sm font-medium space-y-1">
+            Visit summary
+            <textarea maxLength={10000} className="w-full rounded-md border bg-background p-2 text-sm" rows={2}
+              value={draft.clinicalNotes} onChange={(event) => onChange({ ...draft, clinicalNotes: event.target.value })} />
+          </label>
+        </>}
+      </fieldset>
+      <div className="sticky bottom-0 flex gap-2 border-t bg-card px-5 py-3">
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button type="submit" className="flex-1" disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Add Medicine"}</Button>
+      </div>
+    </form>
+  </dialog>;
+}
+
 export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: string; canWrite: boolean; onSaved: () => void }) {
   const endpoint = `/api/members/${encodeURIComponent(memberId)}/medicines`;
   const fileInput = useRef<HTMLInputElement>(null);
@@ -56,6 +194,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
   const [revision, setRevision] = useState(0);
   const [originalFile, setOriginalFile] = useState<File | null>(null);
   const [attachment, setAttachment] = useState<UploadedMedicalFile | null>(null);
+  const [editor, setEditor] = useState<{ id?: string; draft: MedicineDraft; original: MedicineDraft } | null>(null);
   const [review, setReview] = useState<PrescriptionReview | null>(null);
   const [extractionError, setExtractionError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,6 +224,50 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
     void loadMedicines();
     return () => controller.abort();
   }, [endpoint, revision]);
+
+  function openMedicineEditor(medicine?: SavedMedicine) {
+    const draft: MedicineDraft = createPrescriptionReview("manual");
+    if (medicine) {
+      const { name, dosage, frequency, timing, durationText, courseType, doctorName, specialty } = medicine;
+      draft.medicines = [{ name, dosage, frequency, timing: timing ?? "", durationText, courseType }];
+      draft.doctorName = doctorName;
+      draft.specialty = specialty ?? "";
+    }
+    setEditor({ id: medicine?.id, draft, original: draft });
+  }
+
+  async function saveMedicineEditor(event: FormEvent) {
+    event.preventDefault();
+    if (!editor || busy || !canWrite) return;
+    const { id, draft, original } = editor;
+    const previous = getEditableMedicineFields(original);
+    const changes = Object.entries(getEditableMedicineFields(draft))
+      .filter(([field, value]) => value !== previous[field as keyof typeof previous]);
+    if (id && !changes.length) {
+      setEditor(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(id ? `${endpoint}?medicineId=${encodeURIComponent(id)}` : endpoint, {
+        method: id ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(id
+          ? Object.fromEntries(changes)
+          : { ...draft, specialty: draft.specialty || null }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Couldn't save medicine.");
+      toast.success(id ? "Medicine updated" : "Medicine added");
+      setEditor(null);
+      setRevision((value) => value + 1);
+      onSaved();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't save medicine.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Prescription extraction ends in an editable review before any records are created.
   async function uploadPrescription(file: File) {
@@ -186,10 +369,15 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
             {medicine.courseType === "long_term" && <SpecialtyBadge specialty={medicine.specialty} />}
           </div>
           <p className="text-sm text-muted-foreground break-words">{[medicine.dosage, medicine.frequency.replaceAll("_", " "), medicine.durationText].filter(Boolean).join(" · ") || "Schedule unspecified"}</p>
+          {medicine.timing?.trim() && <span className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-teal-500/10 px-2.5 py-1 text-xs font-medium text-teal-800 dark:text-teal-200">
+            <Clock3 className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 break-words">{medicine.timing}</span>
+          </span>}
           <p className="mt-1 text-xs text-muted-foreground break-words">{[medicine.doctorName, medicine.prescribedDate].filter(Boolean).join(" · ") || "Visit details unavailable"}</p>
         </div>
       </div>
       {canWrite && <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" size="sm" disabled={busy || extracting || !!review} onClick={() => openMedicineEditor(medicine)}>Edit</Button>
         {medicine.courseType === "long_term" && medicine.isActive && <Button variant="outline" size="sm" disabled={busy || extracting || !!review} onClick={() => changeMedicineStatus(medicine, "PATCH")}>Stop</Button>}
         <Button variant="ghost" size="sm" className="text-destructive" disabled={busy || extracting || !!review} onClick={() => changeMedicineStatus(medicine, "DELETE")}>Delete</Button>
       </div>}
@@ -208,8 +396,16 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         if (file) void uploadPrescription(file);
       }} />
       <Button className="min-h-11" disabled={extracting || busy || !!review} onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" /> {extracting ? "Reading file…" : "+ Upload Prescription"}</Button>
-      <Button variant="outline" className="min-h-11" disabled={extracting || busy || !!review} onClick={() => { setExtractionError(""); setAttachment(null); setOriginalFile(null); setReview(createPrescriptionReview("manual")); }}><Plus className="h-4 w-4" /> Add Medicine</Button>
+      <Button variant="outline" className="min-h-11" disabled={extracting || busy || !!review} onClick={() => openMedicineEditor()}><Plus className="h-4 w-4" /> Add Medicine</Button>
     </div>}
+    {canWrite && editor && <MedicineEditor
+      editing={!!editor.id}
+      draft={editor.draft}
+      busy={busy}
+      onChange={(draft) => setEditor({ ...editor, draft })}
+      onSave={saveMedicineEditor}
+      onCancel={() => setEditor(null)}
+    />}
     {/* Keep the original file available when the user switches to manual entry. */}
     {canWrite && extractionError && originalFile && <div className="rounded-xl border bg-card p-4 space-y-3">
       <p className="text-sm font-medium break-words">{originalFile.name}</p>
@@ -221,7 +417,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
     </div>}
     {/* Review the visit and confirm the treatment course for each medicine. */}
     {canWrite && review && <form onSubmit={saveReviewedPrescription} className="rounded-xl border bg-muted/30 p-3 space-y-3">
-      <h3 className="font-bold">{review.source === "manual" ? "Add medicine" : review.manualFileEntry ? "Enter visit details" : "Review & Edit visit"}</h3>
+      <h3 className="font-bold">{review.manualFileEntry ? "Enter visit details" : "Review & Edit visit"}</h3>
       {originalFile && <p className="text-sm text-muted-foreground break-words">{originalFile.name}</p>}
       {!review.manualFileEntry && !review.medicines.length && <p role="status" className="rounded-lg bg-primary/10 p-3 text-sm font-medium text-primary">
         No medicines prescribed — saving as an Outpatient Consultation / Visit Record
@@ -247,7 +443,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
             <Input maxLength={10000} value={review.diagnosis} onChange={(event) => setReview({ ...review, diagnosis: event.target.value })} />
           </label>
         </>}
-        <label className="block text-sm font-medium space-y-1">{review.source === "manual" ? "Visit summary" : "Clinical notes"}
+        <label className="block text-sm font-medium space-y-1">Clinical notes
           <textarea maxLength={10000} className="w-full rounded-md border bg-background p-2 text-sm" rows={3}
             value={review.clinicalNotes} onChange={(event) => setReview({ ...review, clinicalNotes: event.target.value })} />
         </label>
@@ -269,20 +465,9 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         {review.medicines.map((medicine, index) => <div key={index} className="rounded-xl border bg-card p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h4 className="font-semibold text-sm">Medicine {index + 1}</h4>
-            <Button type="button" variant="ghost" size="sm" disabled={review.source === "manual" && review.medicines.length === 1} onClick={() => setReview({ ...review, medicines: review.medicines.filter((_, position) => position !== index) })}>Remove</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setReview({ ...review, medicines: review.medicines.filter((_, position) => position !== index) })}>Remove</Button>
           </div>
-          <label className="block text-sm font-medium space-y-1">Name<Input required maxLength={240} value={medicine.name} onChange={(event) => updateReviewedMedicine(index, { name: event.target.value })} /></label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label className="block text-sm font-medium space-y-1">Dosage<Input maxLength={240} value={medicine.dosage} onChange={(event) => updateReviewedMedicine(index, { dosage: event.target.value })} /></label>
-            <label className="block text-sm font-medium space-y-1">Frequency<Input maxLength={240} value={medicine.frequency} onChange={(event) => updateReviewedMedicine(index, { frequency: event.target.value })} /></label>
-          </div>
-          <label className="block text-sm font-medium space-y-1">Duration<Input maxLength={240} value={medicine.durationText} onChange={(event) => updateReviewedMedicine(index, { durationText: event.target.value })} /></label>
-          <fieldset className="space-y-1">
-            <legend className="text-sm font-medium">Medicine course</legend>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([ ["long_term", "Long-Term Ongoing"], ["short_term", "Short-Term Visit"] ] as const).map(([value, label]) => <Button key={value} size="sm" type="button" variant={medicine.courseType === value ? "default" : "outline"} className="h-auto min-h-11 whitespace-normal px-2" aria-pressed={medicine.courseType === value} onClick={() => updateReviewedMedicine(index, { courseType: value })}>{label}</Button>)}
-            </div>
-          </fieldset>
+          <MedicineFields medicine={medicine} onChange={(update) => updateReviewedMedicine(index, update)} />
         </div>)}
         <Button type="button" variant="outline" className="w-full" disabled={review.medicines.length >= 100} onClick={() => setReview({ ...review, medicines: [...review.medicines, emptyMedicine()] })}><Plus className="h-4 w-4" /> {review.medicines.length ? "Add another medicine" : "Add medicine"}</Button>
         <div className="flex gap-2">

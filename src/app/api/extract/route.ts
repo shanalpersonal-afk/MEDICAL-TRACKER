@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callGemini, parseJsonResponse } from "@/lib/ai/gemini";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
+import { medicineTimingInstructions } from "./prescription/timing";
 import { enforceQuota } from "@/lib/ai/quota";
 
 const VISION_PROMPT = `You are an expert Indian medical prescription reader. You can accurately read handwritten doctor prescriptions, even messy cursive handwriting.
@@ -20,6 +21,7 @@ Return JSON in this exact format (no markdown, no code blocks, just raw JSON):
       "name": "full medicine name with formulation (e.g. Tab Paracetamol, Syr Amoxicillin, Inj 5% Dextrose)",
       "dosage": "e.g. 500mg, 10ml, 1 tablet, stat",
       "frequency": "once_daily|twice_daily|thrice_daily|four_times_daily|weekly|as_needed|stat|custom",
+      "timing": "",
       "duration": "e.g. 5 days, 2 weeks, stat, continuous",
       "before_food": true or false,
       "route": "oral|iv|im|topical|inhaled or null"
@@ -49,6 +51,8 @@ ABBREVIATION GUIDE:
 - # = number, /7 = for 7 days, /52 = for a week
 - DD/MM/YY or DD/MM/YYYY for dates → convert to YYYY-MM-DD
 
+${medicineTimingInstructions}
+
 HANDWRITING TIPS:
 - Doctors often write brand names in CAPITALS or with first letter capitalized
 - Numbers near medicine names are usually dosages (500 = 500mg, 250 = 250mg)
@@ -71,6 +75,7 @@ Return JSON in this exact format (no markdown, no code blocks, just raw JSON):
       "name": "medicine name",
       "dosage": "e.g. 500mg, 10ml",
       "frequency": "once_daily|twice_daily|thrice_daily|weekly|as_needed|custom",
+      "timing": "",
       "duration": "e.g. 5 days, 2 weeks",
       "before_food": true or false
     }
@@ -79,6 +84,7 @@ Return JSON in this exact format (no markdown, no code blocks, just raw JSON):
 }
 
 Rules:
+${medicineTimingInstructions}
 - Extract ALL medicines mentioned
 - OD/QD = once_daily, BD/BID = twice_daily, TDS/TID = thrice_daily
 - AC / "before food" / "empty stomach" = before_food: true
@@ -162,9 +168,14 @@ export async function POST(request: NextRequest) {
       }
 
       const parsed = parseJsonResponse(response);
-      if (!Array.isArray(parsed.medicines)) parsed.medicines = [];
+      const medicines = Array.isArray(parsed.medicines) ? parsed.medicines : [];
+      for (const medicine of medicines) {
+        if (medicine && typeof medicine === "object") {
+          medicine.timing = typeof medicine.timing === "string" ? medicine.timing.trim().slice(0, 240) : "";
+        }
+      }
 
-      return NextResponse.json(parsed);
+      return NextResponse.json({ ...parsed, medicines });
     } catch (err) {
       console.error("Extract AI error:", err);
       return NextResponse.json(
