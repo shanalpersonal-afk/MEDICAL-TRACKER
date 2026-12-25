@@ -2,7 +2,7 @@
 
 ## Overview
 
-- Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing).
+- Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing). Prescription uploads, specialty filters and Focused Specialty PDF Export are complete. Typecheck passing, ready for `npx prisma db push` and Vercel deployment.
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
 - Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses eleven clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust), 2 (Home Vitals), 3 (Prescription Upload and Medicine Management), and 4 (Original Medical Files and Scan / Diagnostic Reports) are implemented. Version 0.1.0 also includes the unified medical report upload flow, with automatic lab and diagnostic extraction, shared original files and reference-checked deletion. Same-day overlap detection and smart upsert for interim and final lab and diagnostic reports are implemented. Typecheck passes. Ready to push to GitHub/Vercel and test overlapping reports, combined health checkups, pure diagnostic and pure lab PDFs with the existing Neon schema and UploadThing configuration.
 
@@ -628,3 +628,39 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Current status: Version 0.1.0. Typecheck passing on the second run after correcting two field names. PDF smoke checks with sample data passed for an empty profile, a two-page brief and a long impression spanning additional pages. Ready to push and test PDF export.
 - Next steps: Push to GitHub/Vercel and test exporting a PDF on mobile and laptop with Owner, Editor and Viewer access. Check the downloaded filename, clinical data and page layout against the profile.
+
+## Step 1. Prescription uploads and specialty filters (version 0.1.0)
+
+- Prescription JPG and PNG photos use Gemini vision. PDFs use the lab report text-first pdfjs helper. Scanned pages and text pages with no detected medicines use rendered JPEGs. The client combines distinct medicines across pages and keeps the first specialty identified beyond Other.
+- Review & Edit lets the user change the suggested specialty, doctor, visit date and each medicine's Long-Term or Short-Term course. The original file goes through the existing public-read UploadThing medicalReport route on save. OWNER and EDITOR access is required. The save endpoint verifies the signed receipt and saves fileUrl, fileKey, fileName, fileMimeType and specialty on HealthRecord with the reviewed specialty on each Medicine.
+- Medicines and Records show horizontal specialty pills for populated categories on owned and shared profiles. Counts cover medicine rows or records, including legacy untagged rows under All. Badges appear on long-term medicines, short-term visits and record cards.
+
+| File | Fields, routes and functions |
+| --- | --- |
+| `prisma/schema.prisma` | Added nullable `specialty String?` to Medicine and HealthRecord |
+| `src/app/api/extract/prescription/specialties.ts` | New shared `prescriptionSpecialties`, `PrescriptionSpecialty` and `normalizePrescriptionSpecialty` |
+| `src/app/api/extract/prescription/route.ts` | `POST /api/extract/prescription` accepts text or image, requests a specialty and sets `maxDuration = 60`. Uses the existing Gemini 3.x lists through `callGemini` in `src/lib/ai/gemini.ts` |
+| `src/lib/ai/extract-prescription.ts` | `ReviewedPrescription`, `extractMemberPrescription`, `extractPrescriptionPage` and `mergePrescriptionPage` |
+| `src/app/(app)/lab-insights/render-report-pages.ts` | `prepareCombinedReportPages` and `prepareReportPageWithTimeout` support an optional image retry |
+| `src/app/api/members/[id]/medicines/route.ts` | `GET` and `POST /api/members/[id]/medicines` return, validate and persist specialty. Save retries compare specialty and signed file metadata |
+| `src/app/(app)/family/use-member-access.ts` | `MemberHealthRecord` includes optional specialty |
+| `src/app/(app)/family/[memberId]/specialty-filters.tsx` | New `useSpecialtyFilter` and `SpecialtyBadge` |
+| `src/app/(app)/family/[memberId]/member-medicines.tsx` | `MemberMedicines` and `createPrescriptionReview` support specialty review, filtering and badges. `saveReviewedPrescription` uses the existing `uploadOriginalMedicalFile` in `src/app/(app)/lab-insights/upload-original-file.ts` |
+| `src/app/(app)/family/[memberId]/page.tsx`, `shared-member-profile.tsx`, `member-record-card.tsx` | `OwnedMemberDetail`, `SharedMemberProfile` and `MemberRecordCard` integrate specialty filtering and badges with record search |
+
+- Current status. Version 0.1.0. Typecheck passing, ready for Step 2 Focused PDF Export. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Mocked checks passed for specialty normalization, PDF fallback, page merging and medicine deduplication. Live Gemini, UploadThing and browser checks remain pending.
+- Database. **Run `npx prisma db push`** against Neon before deploying to apply the two nullable columns. Only the local Prisma client was regenerated. Existing Neon data was untouched.
+- Next steps. **Run Step 2: Focused Specialty PDF Export.** Verify photo and PDF uploads, original file links, edited specialties and role permissions with test profiles after the schema update.
+
+## Step 2. Focused Specialty PDF Export (version 0.1.0)
+
+- **Export PDF** opens a modal with Full Doctor Visit Brief selected by default. Focused Specialty Brief offers specialties from the member's visits, prescriptions, diagnostics and medicines. Include Flagged Lab Panels starts unchecked. With no tagged specialties, the modal offers the full brief. A medicine-only specialty shows a message when there are no matching visit or diagnostic records.
+- The focused jsPDF header and filename identify the specialty. A compact safety box lists every active long-term medication, including untagged medicines and those from other specialties. The box repeats its heading across page breaks. The history lists matching visits, prescriptions and diagnostics newest first. Optional labs include Needs Attention and Degraded markers. The full brief retains its existing sections and filename.
+
+| File | Modified export functions |
+| --- | --- |
+| `src/app/(app)/family/[memberId]/export-pdf-button.tsx` | `ExportPdfButton`, `openExportOptions`, `loadSpecialties`, `fetchBriefMedicines` and `downloadDoctorBrief` manage the modal, refresh medicines and fetch labs on request |
+| `src/lib/export/doctor-brief-pdf.ts` | `BriefMedicine`, `BriefRecord`, `DoctorBrief`, `isVisitRecord`, `getBriefSpecialties` and `createDoctorBriefPdf` support both modes. `writeMedicationSafetyBox`, `writeFocusedHistory`, `writeFlaggedLabPanels` and `writeFullBrief` render the sections |
+
+- Current status. Version 0.1.0. Typecheck passing, ready for `npx prisma db push` and Vercel deployment. `npm run typecheck` passed on the first attempt. Sample jsPDF checks with mocked diagnostic details covered both modes, newest-first ordering, lab opt-in, medicine-only specialties and a multi-page safety box. Browser and live integration checks remain pending.
+- Next steps. Run `npx prisma db push` for Step 1's two nullable specialty columns, push to GitHub and deploy to Vercel. Test prescription photo and PDF uploads, then export full and focused briefs with labs off and on. Verify that the focused history matches the chosen specialty and the safety box includes all active long-term medicines.

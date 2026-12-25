@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState, useRef, useCallback } from "react";
+import { use, useState, useDeferredValue } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -32,6 +32,7 @@ import { SharedMemberProfile } from "./shared-member-profile";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 import { ExportPdfButton } from "./export-pdf-button";
 import { MemberMedicines } from "./member-medicines";
+import { useSpecialtyFilter } from "./specialty-filters";
 
 import { MemberProfileTabs, type MemberProfileTab } from "./member-profile-tabs";
 
@@ -77,29 +78,16 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
   const [isDeleting, setIsDeleting] = useState(false);
   const [typeFilter, setTypeFilter] = useState<RecordType | "all">("all");
   const [search, setSearch] = useState("");
-  const [searchResults, setSearchResults] = useState<typeof records | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const handleSearch = useCallback(
-    (query: string) => {
-      setSearch(query);
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      if (query.trim().length > 1) {
-        debounceRef.current = setTimeout(async () => {
-          setSearchResults(records.filter((record) => [record.title, record.doctor_name, record.hospital_name, record.diagnosis, record.notes, record.raw_ocr_text, ...record.tags].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase()))));
-        }, 300);
-      } else {
-        setSearchResults(null);
-      }
-    },
-    [records]
+  // Apply the current search and record type to the selected specialty.
+  const { pills, filteredItems } = useSpecialtyFilter(records);
+  const query = useDeferredValue(search.trim().toLowerCase());
+  const searchResults = query.length < 2 ? filteredItems : filteredItems.filter((record) =>
+    [record.title, record.doctor_name, record.hospital_name, record.diagnosis, record.notes, record.raw_ocr_text, ...record.tags]
+      .some((value) => value?.toLowerCase().includes(query))
   );
-
-  const filteredRecords = (searchResults || records || []).filter(
-    (r) => typeFilter === "all" || r.type === typeFilter
-  );
+  const filteredRecords = searchResults.filter((record) => typeFilter === "all" || record.type === typeFilter);
   const recordCount = (records || []).length;
-  const latestRecord = (records || [])[0];
+  const latestRecord = filteredRecords[0];
 
   if (isLoading) {
     return (
@@ -205,7 +193,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         <div hidden={activeTab !== "vitals"} className="space-y-3"><div className="w-fit rounded-xl bg-foreground"><LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} /></div><HomeVitalsCard data={homeVitals} canWrite /></div>
         <div hidden={activeTab !== "insights"}><MemberBiomarkerInsights key={memberId} memberId={memberId} /></div>
         <section hidden={activeTab !== "records"} className="space-y-4">
-          <div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><input aria-label="Search records" value={search} onChange={(event) => handleSearch(event.target.value)} placeholder="Search records" className="w-full h-11 rounded-xl border bg-background pl-10 pr-4 text-sm" /></div>
+          <div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><input aria-label="Search records" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records" className="w-full h-11 rounded-xl border bg-background pl-10 pr-4 text-sm" /></div>
         {/* Quick access to the most recent medical record. */}
         {latestRecord && !search && (
           <div className="rounded-2xl bg-[#ECE7F6]/50 border border-[#4A3B7A]/15 p-4">
@@ -260,6 +248,8 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
 
         <h2 className="text-base font-bold">Records &amp; Timeline</h2>
 
+        {pills}
+
         {/* Filter chips — plain-language + counts */}
         {!recordsLoading && (records || []).length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar -mx-4 px-4">
@@ -267,10 +257,10 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
               active={typeFilter === "all"}
               onClick={() => setTypeFilter("all")}
               label="All"
-              count={(searchResults || records || []).length}
+              count={searchResults.length}
             />
             {(Object.keys(RECORD_TYPE_LABELS) as RecordType[]).map((value) => {
-              const count = (searchResults || records || []).filter(
+              const count = searchResults.filter(
                 (r) => r.type === value
               ).length;
               if (count === 0 && typeFilter !== value) return null;
@@ -296,12 +286,12 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
               <FileText className="h-8 w-8 text-muted-foreground/30" />
             </div>
             <p className="text-[15px] font-bold">
-              {search ? `No results for "${search}"` : "No records yet"}
+              {recordCount ? "No matching records" : "No records yet"}
             </p>
             <p className="text-[12px] text-muted-foreground mt-1 max-w-[240px] mx-auto leading-relaxed">
               {search
                 ? "Try a different search"
-                : `Add ${member.name.split(" ")[0]}'s first record — take a photo of any test, prescription or doctor note.`}
+                : recordCount ? "Try a different filter." : `Add ${member.name.split(" ")[0]}'s first record — take a photo of any test, prescription or doctor note.`}
             </p>
           </div>
         ) : (

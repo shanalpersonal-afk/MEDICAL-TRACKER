@@ -5,6 +5,7 @@ import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 
 import { uploadedMedicalFileSchema, verifyMedicalFileReceipt } from "@/app/api/uploadthing/medical-file";
+import { prescriptionSpecialties } from "@/app/api/extract/prescription/specialties";
 
 type Context = { params: Promise<{ id: string }> };
 const privateHeaders = { "Cache-Control": "private, no-store" };
@@ -16,6 +17,7 @@ const visitDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) =
 const savePrescriptionSchema = z.object({
   id: z.string().uuid(),
   source: z.enum(["prescription", "manual"]),
+  specialty: z.enum(prescriptionSpecialties).nullish(),
   attachment: uploadedMedicalFileSchema.optional(),
   doctorName: z.string().trim().max(240),
   visitDate: visitDateSchema,
@@ -40,7 +42,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
       }
       const rows = await tx.medicine.findMany({
         where: { member_id: id, is_deleted: false },
-        include: { record: { select: { doctor_name: true, visit_date: true, notes: true, tags: true } } },
+        include: { record: { select: { specialty: true, doctor_name: true, visit_date: true, notes: true, tags: true } } },
         orderBy: [{ created_at: "desc" }, { id: "asc" }],
       });
       // Keep legacy medicine fields compatible and use visit metadata for older prescriptions.
@@ -54,6 +56,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
         durationText: row.duration ?? "",
         courseType: row.courseType === "short_term" ? "short_term" : "long_term",
         isActive: row.is_active,
+        specialty: row.specialty ?? row.record.specialty,
         doctorName: row.doctorName ?? row.record.doctor_name ?? "",
         prescribedDate: row.prescribedDate ?? row.record.visit_date ?? row.start_date ?? "",
         visitSummary: row.record.notes ?? "",
@@ -78,6 +81,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       }
       if (!parsed.success) return NextResponse.json({ error: "Enter a valid visit date and at least one named medicine." }, { status: 400 });
       const { id: recordId, source, doctorName, visitDate, visitSummary, medicines, attachment } = parsed.data;
+      const specialty = parsed.data.specialty ?? null;
       const fileFields = attachment ? verifyMedicalFileReceipt(attachment, { userId: user.id, memberId: id, recordId }) : undefined;
       if (attachment && (!fileFields || source !== "prescription")) {
         return NextResponse.json({ error: "Invalid original file receipt." }, { status: 400 });
@@ -89,6 +93,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         frequency: medicine.frequency || null,
         duration: medicine.durationText || null,
         courseType: medicine.courseType,
+        specialty,
         doctorName: doctorName || null,
         prescribedDate: visitDate,
       }));
@@ -100,9 +105,12 @@ export async function POST(request: NextRequest, { params }: Context) {
         }
         const savedMedicines = await tx.medicine.findMany({
           where: { record_id: recordId, member_id: id },
-          select: { name: true, dosage: true, frequency: true, duration: true, courseType: true, doctorName: true, prescribedDate: true },
+          select: { name: true, dosage: true, frequency: true, duration: true, courseType: true, doctorName: true, prescribedDate: true, specialty: true },
         });
-        const medicineSignatures = (rows: typeof savedMedicines) => rows.map((row) => JSON.stringify([row.name, row.dosage, row.frequency, row.duration, row.courseType, row.doctorName, row.prescribedDate])).sort();
+        const medicineSignatures = (rows: typeof savedMedicines) => rows.map((row) => JSON.stringify([row.name, row.dosage, row.frequency, row.duration, row.courseType, row.doctorName, row.prescribedDate, row.specialty])).sort();
+        if (existing.specialty !== specialty) {
+          return NextResponse.json({ error: "This prescription was already saved with a different specialty." }, { status: 409 });
+        }
         if ((fileFields && existing.fileKey && existing.fileKey !== fileFields.fileKey) || existing.title !== title || existing.doctor_name !== (doctorName || null) || existing.visit_date !== visitDate || existing.notes !== (visitSummary || null) ||
             JSON.stringify(medicineSignatures(savedMedicines)) !== JSON.stringify(medicineSignatures(reviewedMedicines))) {
           return NextResponse.json({ error: "This prescription was already saved with different details. Reopen the profile to see the saved medicines." }, { status: 409 });
@@ -115,6 +123,7 @@ export async function POST(request: NextRequest, { params }: Context) {
         member_id: id,
         type: "prescription",
         title,
+        specialty,
         doctor_name: doctorName || null,
         visit_date: visitDate,
         notes: visitSummary || null,

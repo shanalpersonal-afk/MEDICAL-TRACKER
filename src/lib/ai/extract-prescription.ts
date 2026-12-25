@@ -1,5 +1,7 @@
 "use client";
 
+import { prepareCombinedReportPages } from "@/app/(app)/lab-insights/render-report-pages";
+import type { PrescriptionSpecialty } from "@/app/api/extract/prescription/specialties";
 import type { Frequency } from "@/lib/db/schema";
 import { handleQuotaError } from "@/lib/ai/quota-client";
 
@@ -232,6 +234,7 @@ export interface ReviewedPrescriptionMedicine {
 }
 
 export interface ReviewedPrescription {
+  specialty: PrescriptionSpecialty;
   doctorName: string;
   visitDate: string;
   visitSummary: string;
@@ -252,66 +255,70 @@ function isPrescriptionPdf(blob: Blob) {
   return blob.type === "application/pdf" || (blob instanceof File && /\.pdf$/i.test(blob.name));
 }
 
-// Render PDF pages in the browser before submitting each page for prescription extraction.
-async function* renderPrescriptionPages(file: File): AsyncGenerator<string> {
-  if (isPrescriptionPdf(file)) {
-    const pdfjs = await import("pdfjs-dist");
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-    const pdfDocument = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-    try {
-      for (let number = 1; number <= pdfDocument.numPages; number++) {
-        const page = await pdfDocument.getPage(number);
-        const original = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({ scale: 1800 / Math.max(original.width, original.height) });
-        const canvas = window.document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        try {
-          await page.render({ canvas, viewport, background: "white" }).promise;
-          yield canvas.toDataURL("image/jpeg", 0.92);
-        } finally {
-          canvas.width = 0;
-          canvas.height = 0;
-          page.cleanup();
-        }
-      }
-    } finally {
-      await pdfDocument.destroy();
-    }
-    return;
+// Send one page per request so large PDFs stay within the API body limit.
+async function extractPrescriptionPage(memberId: string, page: { text: string } | { image: string }): Promise<ReviewedPrescription> {
+  const response = await fetch("/api/extract/prescription", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ memberId, ...page }),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    handleQuotaError(data);
+    throw new Error(data.error || "Couldn't extract this prescription page.");
   }
-  if (!/^image\/(jpeg|png)$/.test(file.type) && !/\.(jpe?g|png)$/i.test(file.name)) {
-    throw new Error("Choose a JPG, PNG or PDF prescription.");
-  }
-  yield await preprocessImage(file);
+  return data;
 }
 
 export async function extractMemberPrescription(memberId: string, file: File): Promise<ReviewedPrescription> {
-  const result: ReviewedPrescription = { doctorName: "", visitDate: "", visitSummary: "", medicines: [] };
+  const result: ReviewedPrescription = {
+    specialty: "Other", doctorName: "", visitDate: "", visitSummary: "", medicines: [],
+  };
   const summaries = new Set<string>();
   const medicineKeys = new Set<string>();
-  for await (const image of renderPrescriptionPages(file)) {
-    const response = await fetch("/api/extract/prescription", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ memberId, image }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      handleQuotaError(data);
-      throw new Error(data.error || "Couldn't extract this prescription page.");
-    }
-    const page: ReviewedPrescription = data;
+
+  // Keep the first identified specialty and combine distinct medicines across pages.
+  function mergePrescriptionPage(page: ReviewedPrescription) {
+    if (result.specialty === "Other") result.specialty = page.specialty;
     if (!result.doctorName) result.doctorName = page.doctorName;
     if (!result.visitDate && isValidPrescriptionDate(page.visitDate)) result.visitDate = page.visitDate;
     if (page.visitSummary) summaries.add(page.visitSummary);
     for (const medicine of page.medicines) {
-      const key = [medicine.name, medicine.dosage, medicine.frequency, medicine.durationText].map((value) => value.trim().toLowerCase()).join("|");
+      const key = [medicine.name, medicine.dosage, medicine.frequency, medicine.durationText]
+        .map((value) => value.trim().toLowerCase()).join("|");
       if (!medicineKeys.has(key)) {
         medicineKeys.add(key);
         result.medicines.push(medicine);
       }
     }
+  }
+
+  if (isPrescriptionPdf(file)) {
+    // Preserve extraction errors and avoid saving a silently incomplete prescription.
+    let pageError: Error | undefined;
+    await prepareCombinedReportPages(
+      file,
+      async (page) => {
+        if (pageError) return;
+        try {
+          const input = page.kind === "text" ? { text: page.text } : { image: page.dataUrl };
+          const extracted = await extractPrescriptionPage(memberId, input);
+          mergePrescriptionPage(extracted);
+          if (page.kind === "text" && !extracted.medicines.length) return "render-image";
+        } catch (error) {
+          pageError = error instanceof Error ? error : new Error("Couldn't extract this prescription page.");
+        }
+      },
+      () => {},
+      (pageNum) => { pageError ??= new Error("Couldn't read PDF page " + pageNum + ". Please retry."); },
+    );
+    if (pageError) throw pageError;
+  } else {
+    if (!/^image\/(jpeg|png)$/.test(file.type) && !/\.(jpe?g|png)$/i.test(file.name)) {
+      throw new Error("Choose a JPG, PNG or PDF prescription.");
+    }
+    const image = await preprocessImage(file);
+    mergePrescriptionPage(await extractPrescriptionPage(memberId, { image }));
   }
   result.visitDate ||= getLocalPrescriptionDate();
   result.visitSummary = [...summaries].join("\n").slice(0, 10000);

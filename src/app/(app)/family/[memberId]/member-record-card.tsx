@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { RECORD_TYPE_LABELS } from "@/constants/config";
 import type { MemberHealthRecord } from "../use-member-access";
+import { SpecialtyBadge } from "./specialty-filters";
 import { db } from "@/lib/db/dexie";
 import { RetryMissingPagesDialog } from "./retry-missing-pages-dialog";
 import { extractionMetaSchema } from "@/app/api/lab-insights/extraction-meta";
@@ -91,7 +92,10 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
     <div className="flex items-start gap-3">
       <FileText className="mt-1 h-5 w-5 shrink-0 text-primary" />
       <div className="min-w-0 flex-1 space-y-1">
-        <span className="inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{recordType}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{recordType}</span>
+          <SpecialtyBadge specialty={record.specialty} />
+        </div>
         <h3 className="font-semibold text-sm break-words">{record.title}</h3>
         <p className="text-xs text-muted-foreground">{record.visit_date || record.created_at.slice(0, 10)}{record.hospital_name ? ` · ${record.hospital_name}` : ""}</p>
       </div>

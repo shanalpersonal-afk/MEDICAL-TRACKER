@@ -14,6 +14,7 @@ export type AccessibleMember = Member & {
 };
 
 export type MemberHealthRecord = HealthRecord & {
+  specialty?: string | null;
   fileUrl?: string | null;
   fileKey?: string | null;
   fileName?: string | null;

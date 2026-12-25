@@ -38,7 +38,7 @@ async function extractReportPageText(page: PDFPageProxy) {
   }).join("\n").trim();
 }
 
-async function prepareReportPageWithTimeout(document: PDFDocumentProxy, pageNum: number): Promise<PreparedReportPage> {
+async function prepareReportPageWithTimeout(document: PDFDocumentProxy, pageNum: number, imageOnly = false): Promise<PreparedReportPage> {
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let page: PDFPageProxy | undefined;
@@ -55,7 +55,7 @@ async function prepareReportPageWithTimeout(document: PDFDocumentProxy, pageNum:
     // Text first: use the PDF's text layer whenever it contains enough content.
     let text = "";
     try {
-      text = await extractReportPageText(page);
+      if (!imageOnly) text = await extractReportPageText(page);
     } catch (error) {
       console.warn(`Could not read text on PDF page ${pageNum}:`, error);
     }
@@ -113,7 +113,7 @@ async function prepareReportPageWithTimeout(document: PDFDocumentProxy, pageNum:
 // Prepare the complete PDF, or just the failed pages that need to be read again.
 export async function prepareCombinedReportPages(
   file: File,
-  onPage: (page: PreparedReportPage) => Promise<void>,
+  onPage: (page: PreparedReportPage) => Promise<void | "render-image">,
   onProgress: (pageNum: number, totalPages: number, completed: number, total: number) => void,
   onFailure: (pageNum: number, reason: RenderFailureReason) => void,
   pageNumbers?: number[],
@@ -139,7 +139,11 @@ export async function prepareCombinedReportPages(
       onProgress(pageNum, document.numPages, index, pages.length);
       try {
         const page = await prepareReportPageWithTimeout(document, pageNum);
-        await onPage(page);
+        // A text layer can contain only a letterhead above a handwritten prescription.
+        const fallback = await onPage(page);
+        if (page.kind === "text" && fallback === "render-image") {
+          await onPage(await prepareReportPageWithTimeout(document, pageNum, true));
+        }
       } catch (error) {
         const reason = error instanceof Error && error.message === "Render timed out" ? "Render timed out" : "Render failed";
         onFailure(pageNum, reason);

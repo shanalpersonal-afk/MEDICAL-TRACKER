@@ -120,6 +120,7 @@ model MemberAccess {
 }
 
 model HealthRecord {
+  specialty      String?
   id             String   @id @default(uuid())
   member_id      String
   type           String   @default("prescription")
@@ -188,6 +189,7 @@ model TrendInsight {
 }
 
 model Medicine {
+  specialty   String?
   id          String   @id @default(uuid())
   record_id   String
   member_id   String

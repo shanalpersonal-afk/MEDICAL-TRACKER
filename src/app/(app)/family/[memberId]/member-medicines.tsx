@@ -10,8 +10,11 @@ import { extractMemberPrescription, getLocalPrescriptionDate, type ReviewedPresc
 
 import { uploadOriginalMedicalFile, validateMedicalFile } from "../../lab-insights/upload-original-file";
 import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
+import { prescriptionSpecialties, type PrescriptionSpecialty } from "@/app/api/extract/prescription/specialties";
+import { SpecialtyBadge, useSpecialtyFilter } from "./specialty-filters";
 
 type SavedMedicine = ReviewedPrescriptionMedicine & {
+  specialty: string | null;
   id: string;
   healthRecordId: string | null;
   isActive: boolean;
@@ -28,6 +31,7 @@ const emptyMedicine = (): ReviewedPrescriptionMedicine => ({
 function createPrescriptionReview(source: PrescriptionReview["source"], prescription?: ReviewedPrescription): PrescriptionReview {
   return {
     id: crypto.randomUUID(), source,
+    specialty: prescription?.specialty ?? "Other",
     doctorName: prescription?.doctorName ?? "",
     visitDate: prescription?.visitDate || getLocalPrescriptionDate(),
     visitSummary: prescription?.visitSummary ?? "",
@@ -145,11 +149,12 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
   }
 
   // Ongoing treatment stays visible; short courses and stopped medicines are grouped below.
-  const ongoing = medicines.filter((medicine) => medicine.courseType === "long_term" && medicine.isActive);
-  const stopped = medicines.filter((medicine) => medicine.courseType === "long_term" && !medicine.isActive);
+  const { pills, filteredItems } = useSpecialtyFilter(medicines);
+  const ongoing = filteredItems.filter((medicine) => medicine.courseType === "long_term" && medicine.isActive);
+  const stopped = filteredItems.filter((medicine) => medicine.courseType === "long_term" && !medicine.isActive);
   const visits = new Map<string, SavedMedicine[]>();
-  for (const medicine of medicines.filter((item) => item.courseType === "short_term")) {
-    const key = medicine.healthRecordId || `${medicine.prescribedDate || "unknown"}|${medicine.doctorName}`;
+  for (const medicine of filteredItems.filter((item) => item.courseType === "short_term")) {
+    const key = medicine.healthRecordId || `${medicine.prescribedDate || "unknown"}|${medicine.doctorName}|${medicine.specialty ?? ""}`;
     const visit = visits.get(key) ?? [];
     visit.push(medicine);
     visits.set(key, visit);
@@ -161,7 +166,10 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
       <div className="flex items-start gap-2.5">
         <div className="mt-0.5 rounded-lg bg-teal-500/10 p-2 text-teal-700 dark:text-teal-300"><Pill className="h-4 w-4" /></div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold break-words">{medicine.name}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-semibold break-words">{medicine.name}</p>
+            {medicine.courseType === "long_term" && <SpecialtyBadge specialty={medicine.specialty} />}
+          </div>
           <p className="text-sm text-muted-foreground break-words">{[medicine.dosage, medicine.frequency.replaceAll("_", " "), medicine.durationText].filter(Boolean).join(" · ") || "Schedule unspecified"}</p>
           <p className="mt-1 text-xs text-muted-foreground break-words">{[medicine.doctorName, medicine.prescribedDate].filter(Boolean).join(" · ") || "Visit details unavailable"}</p>
         </div>
@@ -189,10 +197,20 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
     </div>}
     {/* Review the visit and confirm the treatment course for each medicine. */}
     {canWrite && review && <form onSubmit={saveReviewedPrescription} className="rounded-xl border bg-muted/30 p-3 space-y-3">
-      <h3 className="font-bold">{review.source === "prescription" ? "Review prescription" : "Add medicine"}</h3>
+      <h3 className="font-bold">{review.source === "prescription" ? "Review & Edit prescription" : "Add medicine"}</h3>
       {reviewNotice && <p role="status" className="text-sm text-muted-foreground">{reviewNotice}</p>}
       <p className="text-xs text-muted-foreground">Check the details against the prescription, then confirm each medicine's course.</p>
       <fieldset disabled={busy} className="space-y-3">
+        <label className="block text-sm font-medium space-y-1">
+          Specialty
+          <select
+            className="block h-11 w-full rounded-md border bg-background px-3 text-sm"
+            value={review.specialty}
+            onChange={(event) => setReview({ ...review, specialty: event.target.value as PrescriptionSpecialty })}
+          >
+            {prescriptionSpecialties.map((label) => <option key={label}>{label}</option>)}
+          </select>
+        </label>
         <label className="block text-sm font-medium space-y-1">Doctor name<Input maxLength={240} value={review.doctorName} onChange={(event) => setReview({ ...review, doctorName: event.target.value })} /></label>
         <label className="block text-sm font-medium space-y-1">Visit date<Input type="date" required value={review.visitDate} onChange={(event) => setReview({ ...review, visitDate: event.target.value })} /></label>
         <label className="block text-sm font-medium space-y-1">Visit summary<textarea maxLength={10000} className="w-full rounded-md border bg-background p-2 text-sm" rows={3} value={review.visitSummary} onChange={(event) => setReview({ ...review, visitSummary: event.target.value })} /></label>
@@ -222,6 +240,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
       </fieldset>
     </form>}
     {loading ? <p role="status" className="text-sm text-muted-foreground">Loading medicines…</p> : error ? <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{error}</p><Button variant="outline" size="sm" onClick={() => setRevision((value) => value + 1)}>Retry</Button></div> : <>
+      {pills}
       {/* Active long-term medicines are the main daily treatment list. */}
       <div className="space-y-2">
         <h3 className="font-bold text-sm">Active Long-Term Medicines ({ongoing.length})</h3>
@@ -230,7 +249,10 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
       <details className="rounded-xl border p-3 space-y-3">
         <summary className="flex cursor-pointer items-center justify-between gap-2 text-sm font-semibold">Short-Term Doctor Visits ({visits.size}) <ChevronDown className="h-4 w-4" /></summary>
         {sortedVisits.length ? sortedVisits.map(([key, visit]) => <div key={key} className="space-y-2 border-t pt-3">
-          <p className="text-sm font-semibold">{[visit[0].prescribedDate || "Date unknown", visit[0].doctorName].filter(Boolean).join(" · ")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold">{[visit[0].prescribedDate || "Date unknown", visit[0].doctorName].filter(Boolean).join(" · ")}</p>
+            <SpecialtyBadge specialty={visit[0].specialty} />
+          </div>
           {visit[0].visitSummary && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{visit[0].visitSummary}</p>}
           {visit.map(medicineRow)}
         </div>) : <p className="text-sm text-muted-foreground">No short-term visits.</p>}
