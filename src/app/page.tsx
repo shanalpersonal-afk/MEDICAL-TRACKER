@@ -71,14 +71,14 @@ export default function RootPage() {
   return (
     <main className="min-h-screen flex flex-col items-center justify-center px-6 py-10 bg-background">
       <div className="max-w-xl w-full text-center space-y-5">
-        <LoadingSpinner size="lg" text="Loading MediFamily..." />
+        <LoadingSpinner size="lg" text="Loading Family Health Hub..." />
 
         <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
-          Family Health Record App India Trusts — MediFamily
+          Family Health Hub
         </h1>
 
         <p className="text-sm md:text-base text-foreground/80 leading-relaxed">
-          MediFamily is the free family health record app India families use to keep
+          Family Health Hub helps families keep
           everyone&apos;s health in one place. Store prescriptions. Scan lab reports
           with AI. Set medicine reminders. Share an emergency QR with any doctor.
         </p>
