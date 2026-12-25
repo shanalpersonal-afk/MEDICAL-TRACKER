@@ -2,6 +2,7 @@
 
 ## Overview
 
+- Version 0.1.0 includes a one-time structured record backfill. Typecheck passing, ready to run locally against Neon. See the Terminal commands below.
 - Version 0.1.0 now saves structured lab and diagnostic report details alongside prescription and OPD records. Typecheck passing, ready to push and test.
 - Version 0.1.0 supports prescription and OPD uploads with zero medicines, structured visit details and manual file saving after extraction errors. Typecheck passing. Ready for `npx prisma db push`, GitHub/Vercel deployment and live testing.
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing). Prescription uploads, specialty filters and Focused Specialty PDF Export are complete. Typecheck passing, ready for `npx prisma db push` and Vercel deployment.
@@ -711,3 +712,23 @@ Diagnostic records save `facilityName`, the inferred or selected `specialty`, an
 **Status.** Version 0.1.0. `npm run typecheck` passed on the first attempt. Mocked checks covered both extraction routes, specialty inference, PDF continuation merging, mixed saves, skipped duplicates and preservation of notes, files and audits. Ready to push and test. This update requires no additional schema changes. Live integration testing remains pending.
 
 **Next steps.** Confirm the previous OPD schema update is applied to Neon, then push to GitHub and deploy to Vercel. Test Lab, USG/ECG and OPD slip uploads, including a mixed PDF. Verify the saved fields, original file links and rendering of older records.
+
+## One-time structured record backfill (version 0.1.0)
+
+Added `scripts/backfill-structured-records.ts` to populate missing structured data on older active HealthRecord rows. Linked readings produce lab summaries locally. Gemini extracts scan, prescription and OPD details from saved titles and notes with a three-second pause between calls. The script fills only null metadata fields and checks for concurrent edits before saving. Records already structured, deleted or marked as lab reports without linked readings are excluded from updates.
+
+**Status.** Typecheck passing, ready to run locally against Neon. Run both commands from the project root in Terminal. Node loads `.env` before the script starts.
+
+1. Preview the planned counts and actions. This reads Neon and skips Gemini and all writes.
+
+   ```sh
+   npx --yes tsx --env-file=.env scripts/backfill-structured-records.ts --dry-run
+   ```
+
+2. Review the counts, then run the live backfill.
+
+   ```sh
+   npx --yes tsx --env-file=.env scripts/backfill-structured-records.ts
+   ```
+
+The summary reports `updatedLabCount`, `updatedOtherCount`, `skippedCount` and `failedCount`. A rerun selects only rows still missing structured data.
