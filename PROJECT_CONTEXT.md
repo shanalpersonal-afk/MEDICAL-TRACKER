@@ -664,3 +664,9 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Current status. Version 0.1.0. Typecheck passing, ready for `npx prisma db push` and Vercel deployment. `npm run typecheck` passed on the first attempt. Sample jsPDF checks with mocked diagnostic details covered both modes, newest-first ordering, lab opt-in, medicine-only specialties and a multi-page safety box. Browser and live integration checks remain pending.
 - Next steps. Run `npx prisma db push` for Step 1's two nullable specialty columns, push to GitHub and deploy to Vercel. Test prescription photo and PDF uploads, then export full and focused briefs with labs off and on. Verify that the focused history matches the chosen specialty and the safety box includes all active long-term medicines.
+
+## Member Record Card production build fix (version 0.1.0)
+
+- Moved `"use client";` to line 1 of `src/app/(app)/family/[memberId]/member-record-card.tsx`, above the `readDiagnosticDetails` import.
+- Version 0.1.0 is ready to push to Vercel. `npm run build` exited with code 0 on the network-enabled retry after the first attempt could not fetch Fraunces and Inter from Google Fonts.
+- Next steps. Push to GitHub and verify that the Vercel deployment succeeds.

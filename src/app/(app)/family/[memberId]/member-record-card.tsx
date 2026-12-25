@@ -1,6 +1,6 @@
-import { readDiagnosticDetails } from "@/lib/export/diagnostic-details";
 "use client";
 
+import { readDiagnosticDetails } from "@/lib/export/diagnostic-details";
 import { useState } from "react";
 import Link from "next/link";
 import { ExternalLink, FileText } from "lucide-react";
