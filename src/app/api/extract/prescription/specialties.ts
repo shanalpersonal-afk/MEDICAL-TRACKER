@@ -12,6 +12,9 @@ export const prescriptionSpecialties = [
   "Pediatrics",
   "Gastroenterology",
   "Neurology",
+  "Urology",
+  "Nephrology",
+  "Pulmonology",
   "Other",
 ] as const;
 

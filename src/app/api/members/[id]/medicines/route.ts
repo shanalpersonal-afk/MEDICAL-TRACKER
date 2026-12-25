@@ -14,22 +14,38 @@ const visitDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) =
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 });
+const clinicalTextSchema = z.string().trim().max(10000);
+const clinicalListSchema = z.array(clinicalTextSchema).default([]).transform((entries) => entries.filter(Boolean));
 const savePrescriptionSchema = z.object({
   id: z.string().uuid(),
   source: z.enum(["prescription", "manual"]),
   specialty: z.enum(prescriptionSpecialties).nullish(),
   attachment: uploadedMedicalFileSchema.optional(),
   doctorName: z.string().trim().max(240),
+  facilityName: z.string().trim().max(240).default(""),
   visitDate: visitDateSchema,
-  visitSummary: z.string().trim().max(10000),
+  visitSummary: clinicalTextSchema.default(""),
+  diagnosis: clinicalTextSchema.default(""),
+  chiefComplaints: clinicalListSchema,
+  clinicalNotes: clinicalTextSchema.optional(),
+  testsAdvised: clinicalListSchema,
+  instructions: clinicalListSchema,
+  followUpDate: z.union([visitDateSchema, z.literal("")]).default(""),
   medicines: z.array(z.object({
     name: z.string().trim().min(1).max(240),
     dosage: z.string().trim().max(240),
     frequency: z.string().trim().max(240),
     durationText: z.string().trim().max(240),
     courseType: courseTypeSchema,
-  })).min(1).max(100),
+  })).max(100),
 });
+
+// Compare JSON values independently of PostgreSQL's key ordering on save retries.
+function matchesStoredVisitDetails(stored: unknown, reviewed: Record<string, unknown>) {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return false;
+  const details = stored as Record<string, unknown>;
+  return Object.keys(reviewed).every((key) => JSON.stringify(details[key]) === JSON.stringify(reviewed[key]));
+}
 
 export async function GET(_request: NextRequest, { params }: Context) {
   try {
@@ -79,14 +95,24 @@ export async function POST(request: NextRequest, { params }: Context) {
       if (!canWriteMember(await getMemberAccessRole(user.id, user.email, id, tx))) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
-      if (!parsed.success) return NextResponse.json({ error: "Enter a valid visit date and at least one named medicine." }, { status: 400 });
-      const { id: recordId, source, doctorName, visitDate, visitSummary, medicines, attachment } = parsed.data;
+      if (!parsed.success) return NextResponse.json({ error: "Check the visit and follow-up dates, field lengths and medicine names." }, { status: 400 });
+      const { id: recordId, source, doctorName, facilityName, visitDate, visitSummary, medicines, attachment,
+        diagnosis, chiefComplaints, clinicalNotes, testsAdvised, instructions, followUpDate } = parsed.data;
       const specialty = parsed.data.specialty ?? null;
       const fileFields = attachment ? verifyMedicalFileReceipt(attachment, { userId: user.id, memberId: id, recordId }) : undefined;
       if (attachment && (!fileFields || source !== "prescription")) {
         return NextResponse.json({ error: "Invalid original file receipt." }, { status: 400 });
       }
-      const title = source === "prescription" ? "Prescription" : "Medicine entry";
+      // Only an original medical file can be saved without any medicine rows.
+      const isConsultation = medicines.length === 0;
+      if (isConsultation && !fileFields) {
+        return NextResponse.json({ error: "Attach the original consultation file or enter a medicine." }, { status: 400 });
+      }
+      const title = isConsultation ? "Outpatient Consultation" : source === "prescription" ? "Prescription" : "Medicine entry";
+      const structuredData = {
+        chiefComplaints, clinicalNotes: clinicalNotes ?? visitSummary, diagnosis, testsAdvised, instructions, followUpDate,
+      };
+      const notes = structuredData.clinicalNotes || null;
       const reviewedMedicines = medicines.map((medicine) => ({
         name: medicine.name,
         dosage: medicine.dosage || null,
@@ -111,7 +137,12 @@ export async function POST(request: NextRequest, { params }: Context) {
         if (existing.specialty !== specialty) {
           return NextResponse.json({ error: "This prescription was already saved with a different specialty." }, { status: 409 });
         }
-        if ((fileFields && existing.fileKey && existing.fileKey !== fileFields.fileKey) || existing.title !== title || existing.doctor_name !== (doctorName || null) || existing.visit_date !== visitDate || existing.notes !== (visitSummary || null) ||
+        const matchesVisit = existing.structuredData === null
+          ? !diagnosis && !chiefComplaints.length && !testsAdvised.length && !instructions.length && !followUpDate
+          : matchesStoredVisitDetails(existing.structuredData, structuredData);
+        if ((fileFields && existing.fileKey && existing.fileKey !== fileFields.fileKey) || existing.title !== title ||
+            existing.doctor_name !== (doctorName || null) || existing.visit_date !== visitDate || existing.notes !== notes ||
+            existing.facilityName !== (facilityName || null) || existing.diagnosis !== (diagnosis || null) || !matchesVisit ||
             JSON.stringify(medicineSignatures(savedMedicines)) !== JSON.stringify(medicineSignatures(reviewedMedicines))) {
           return NextResponse.json({ error: "This prescription was already saved with different details. Reopen the profile to see the saved medicines." }, { status: 409 });
         }
@@ -124,25 +155,33 @@ export async function POST(request: NextRequest, { params }: Context) {
         type: "prescription",
         title,
         specialty,
+        // Keep the existing timeline and export fields populated alongside the structured visit.
         doctor_name: doctorName || null,
+        doctorName: doctorName || null,
+        hospital_name: facilityName || null,
+        facilityName: facilityName || null,
+        diagnosis: diagnosis || null,
+        structuredData,
         visit_date: visitDate,
-        notes: visitSummary || null,
-        tags: ["member_medicines"],
+        notes,
+        tags: isConsultation ? ["member_medicines", "outpatient_consultation"] : ["member_medicines"],
         ...fileFields,
       } });
-      await tx.medicine.createMany({ data: reviewedMedicines.map((medicine) => ({
-        record_id: recordId,
-        healthRecordId: source === "prescription" ? recordId : null,
-        member_id: id,
-        ...medicine,
-        start_date: visitDate,
-        is_active: true,
-      })) });
+      if (reviewedMedicines.length) {
+        await tx.medicine.createMany({ data: reviewedMedicines.map((medicine) => ({
+          record_id: recordId,
+          healthRecordId: source === "prescription" ? recordId : null,
+          member_id: id,
+          ...medicine,
+          start_date: visitDate,
+          is_active: true,
+        })) });
+      }
       return NextResponse.json({ healthRecordId: recordId }, { status: 201, headers: privateHeaders });
     }, { isolationLevel: "Serializable" });
   } catch (error) {
     console.error("POST member medicines failed", error);
-    return NextResponse.json({ error: "Couldn't save medicines. Please try again." }, { status: 500 });
+    return NextResponse.json({ error: "Couldn't save this visit. Please try again." }, { status: 500 });
   }
 }
 

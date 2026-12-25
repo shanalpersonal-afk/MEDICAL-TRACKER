@@ -22,7 +22,7 @@ type SavedMedicine = ReviewedPrescriptionMedicine & {
   prescribedDate: string;
   visitSummary: string;
 };
-type PrescriptionReview = ReviewedPrescription & { id: string; source: "prescription" | "manual" };
+type PrescriptionReview = ReviewedPrescription & { id: string; source: "prescription" | "manual"; manualFileEntry: boolean };
 
 const emptyMedicine = (): ReviewedPrescriptionMedicine => ({
   name: "", dosage: "", frequency: "", durationText: "", courseType: "long_term",
@@ -31,11 +31,19 @@ const emptyMedicine = (): ReviewedPrescriptionMedicine => ({
 function createPrescriptionReview(source: PrescriptionReview["source"], prescription?: ReviewedPrescription): PrescriptionReview {
   return {
     id: crypto.randomUUID(), source,
+    manualFileEntry: source === "prescription" && !prescription,
     specialty: prescription?.specialty ?? "Other",
     doctorName: prescription?.doctorName ?? "",
+    facilityName: prescription?.facilityName ?? "",
+    diagnosis: prescription?.diagnosis ?? "",
+    chiefComplaints: prescription?.chiefComplaints ?? [],
+    clinicalNotes: prescription?.clinicalNotes ?? "",
+    testsAdvised: prescription?.testsAdvised ?? [],
+    instructions: prescription?.instructions ?? [],
+    followUpDate: prescription?.followUpDate ?? "",
     visitDate: prescription?.visitDate || getLocalPrescriptionDate(),
     visitSummary: prescription?.visitSummary ?? "",
-    medicines: prescription?.medicines.length ? prescription.medicines : [emptyMedicine()],
+    medicines: source === "manual" ? [emptyMedicine()] : prescription?.medicines ?? [],
   };
 }
 
@@ -49,7 +57,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
   const [originalFile, setOriginalFile] = useState<File | null>(null);
   const [attachment, setAttachment] = useState<UploadedMedicalFile | null>(null);
   const [review, setReview] = useState<PrescriptionReview | null>(null);
-  const [reviewNotice, setReviewNotice] = useState("");
+  const [extractionError, setExtractionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [extracting, setExtracting] = useState(false);
 
@@ -80,17 +88,22 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
 
   // Prescription extraction ends in an editable review before any records are created.
   async function uploadPrescription(file: File) {
-    setExtracting(true);
-    setReviewNotice("");
     try {
       validateMedicalFile(file);
-      const prescription = await extractMemberPrescription(memberId, file);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Choose a valid medical file.");
+      return;
+    }
+    setExtracting(true);
+    setExtractionError("");
+    try {
       setOriginalFile(file);
       setAttachment(null);
-      if (!prescription.medicines.length) setReviewNotice("No readable medicines were found. Enter the medicines manually or try a clearer prescription.");
+      const prescription = await extractMemberPrescription(memberId, file);
       setReview(createPrescriptionReview("prescription", prescription));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't read this prescription.");
+      const message = error instanceof Error ? error.message : "Couldn't read this prescription.";
+      setExtractionError(message);
     } finally {
       setExtracting(false);
     }
@@ -112,18 +125,20 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         setAttachment(uploadedFile);
       }
       const response = await fetch(endpoint, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...review, attachment: uploadedFile ?? undefined }),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...review, visitSummary: review.clinicalNotes, attachment: uploadedFile ?? undefined }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Couldn't save medicines.");
-      toast.success("Medicines saved");
+      if (!response.ok) throw new Error(data.error || "Couldn't save this visit.");
+      toast.success(review.medicines.length ? "Medicines saved" : "Outpatient consultation saved");
       setReview(null);
       setAttachment(null);
       setOriginalFile(null);
       setRevision((value) => value + 1);
       onSaved();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't save medicines.");
+      toast.error(error instanceof Error ? error.message : "Couldn't save this visit.");
     } finally {
       setBusy(false);
     }
@@ -192,14 +207,25 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         event.target.value = "";
         if (file) void uploadPrescription(file);
       }} />
-      <Button className="min-h-11" disabled={extracting || busy || !!review} onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" /> {extracting ? "Reading prescription…" : "+ Upload Prescription"}</Button>
-      <Button variant="outline" className="min-h-11" disabled={extracting || busy || !!review} onClick={() => { setReviewNotice(""); setAttachment(null); setOriginalFile(null); setReview(createPrescriptionReview("manual")); }}><Plus className="h-4 w-4" /> Add Medicine</Button>
+      <Button className="min-h-11" disabled={extracting || busy || !!review} onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" /> {extracting ? "Reading file…" : "+ Upload Prescription"}</Button>
+      <Button variant="outline" className="min-h-11" disabled={extracting || busy || !!review} onClick={() => { setExtractionError(""); setAttachment(null); setOriginalFile(null); setReview(createPrescriptionReview("manual")); }}><Plus className="h-4 w-4" /> Add Medicine</Button>
+    </div>}
+    {/* Keep the original file available when the user switches to manual entry. */}
+    {canWrite && extractionError && originalFile && <div className="rounded-xl border bg-card p-4 space-y-3">
+      <p className="text-sm font-medium break-words">{originalFile.name}</p>
+      <p role="alert" className="text-sm text-destructive">{extractionError}</p>
+      <Button type="button" className="h-auto min-h-11 whitespace-normal" onClick={() => {
+        setExtractionError("");
+        setReview(createPrescriptionReview("prescription"));
+      }}>Save File Manually Anyway</Button>
     </div>}
     {/* Review the visit and confirm the treatment course for each medicine. */}
     {canWrite && review && <form onSubmit={saveReviewedPrescription} className="rounded-xl border bg-muted/30 p-3 space-y-3">
-      <h3 className="font-bold">{review.source === "prescription" ? "Review & Edit prescription" : "Add medicine"}</h3>
-      {reviewNotice && <p role="status" className="text-sm text-muted-foreground">{reviewNotice}</p>}
-      <p className="text-xs text-muted-foreground">Check the details against the prescription, then confirm each medicine's course.</p>
+      <h3 className="font-bold">{review.source === "manual" ? "Add medicine" : review.manualFileEntry ? "Enter visit details" : "Review & Edit visit"}</h3>
+      {originalFile && <p className="text-sm text-muted-foreground break-words">{originalFile.name}</p>}
+      {!review.manualFileEntry && !review.medicines.length && <p role="status" className="rounded-lg bg-primary/10 p-3 text-sm font-medium text-primary">
+        No medicines prescribed — saving as an Outpatient Consultation / Visit Record
+      </p>}
       <fieldset disabled={busy} className="space-y-3">
         <label className="block text-sm font-medium space-y-1">
           Specialty
@@ -213,11 +239,37 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
         </label>
         <label className="block text-sm font-medium space-y-1">Doctor name<Input maxLength={240} value={review.doctorName} onChange={(event) => setReview({ ...review, doctorName: event.target.value })} /></label>
         <label className="block text-sm font-medium space-y-1">Visit date<Input type="date" required value={review.visitDate} onChange={(event) => setReview({ ...review, visitDate: event.target.value })} /></label>
-        <label className="block text-sm font-medium space-y-1">Visit summary<textarea maxLength={10000} className="w-full rounded-md border bg-background p-2 text-sm" rows={3} value={review.visitSummary} onChange={(event) => setReview({ ...review, visitSummary: event.target.value })} /></label>
+        {review.source === "prescription" && <>
+          <label className="block text-sm font-medium space-y-1">Facility name
+            <Input maxLength={240} value={review.facilityName} onChange={(event) => setReview({ ...review, facilityName: event.target.value })} />
+          </label>
+          <label className="block text-sm font-medium space-y-1">Diagnosis
+            <Input maxLength={10000} value={review.diagnosis} onChange={(event) => setReview({ ...review, diagnosis: event.target.value })} />
+          </label>
+        </>}
+        <label className="block text-sm font-medium space-y-1">{review.source === "manual" ? "Visit summary" : "Clinical notes"}
+          <textarea maxLength={10000} className="w-full rounded-md border bg-background p-2 text-sm" rows={3}
+            value={review.clinicalNotes} onChange={(event) => setReview({ ...review, clinicalNotes: event.target.value })} />
+        </label>
+        {/* Keep each complaint, test and instruction on its own line. */}
+        {review.source === "prescription" && <>
+          {([
+            ["chiefComplaints", "Chief complaints"],
+            ["testsAdvised", "Tests advised"],
+            ["instructions", "Instructions"],
+          ] as const).map(([field, label]) => <label key={field} className="block text-sm font-medium space-y-1">
+            {label}
+            <textarea className="w-full rounded-md border bg-background p-2 text-sm" rows={2} placeholder="One per line"
+              value={review[field].join("\n")} onChange={(event) => setReview({ ...review, [field]: event.target.value.split("\n") })} />
+          </label>)}
+          <label className="block text-sm font-medium space-y-1">Follow-up date
+            <Input type="date" value={review.followUpDate} onChange={(event) => setReview({ ...review, followUpDate: event.target.value })} />
+          </label>
+        </>}
         {review.medicines.map((medicine, index) => <div key={index} className="rounded-xl border bg-card p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h4 className="font-semibold text-sm">Medicine {index + 1}</h4>
-            <Button type="button" variant="ghost" size="sm" disabled={review.medicines.length === 1} onClick={() => setReview({ ...review, medicines: review.medicines.filter((_, position) => position !== index) })}>Remove</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={review.source === "manual" && review.medicines.length === 1} onClick={() => setReview({ ...review, medicines: review.medicines.filter((_, position) => position !== index) })}>Remove</Button>
           </div>
           <label className="block text-sm font-medium space-y-1">Name<Input required maxLength={240} value={medicine.name} onChange={(event) => updateReviewedMedicine(index, { name: event.target.value })} /></label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -232,9 +284,9 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
             </div>
           </fieldset>
         </div>)}
-        <Button type="button" variant="outline" className="w-full" disabled={review.medicines.length >= 100} onClick={() => setReview({ ...review, medicines: [...review.medicines, emptyMedicine()] })}><Plus className="h-4 w-4" /> Add another medicine</Button>
+        <Button type="button" variant="outline" className="w-full" disabled={review.medicines.length >= 100} onClick={() => setReview({ ...review, medicines: [...review.medicines, emptyMedicine()] })}><Plus className="h-4 w-4" /> {review.medicines.length ? "Add another medicine" : "Add medicine"}</Button>
         <div className="flex gap-2">
-          <Button type="submit" className="flex-1" disabled={busy}>{busy ? "Saving…" : "Save medicines"}</Button>
+          <Button type="submit" className="flex-1" disabled={busy}>{busy ? "Saving…" : review.medicines.length ? "Save medicines" : "Save visit"}</Button>
           <Button type="button" variant="outline" onClick={() => { setReview(null); setAttachment(null); setOriginalFile(null); }}>Cancel</Button>
         </div>
       </fieldset>

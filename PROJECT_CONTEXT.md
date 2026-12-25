@@ -2,6 +2,7 @@
 
 ## Overview
 
+- Version 0.1.0 supports prescription and OPD uploads with zero medicines, structured visit details and manual file saving after extraction errors. Typecheck passing. Ready for `npx prisma db push`, GitHub/Vercel deployment and live testing.
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing). Prescription uploads, specialty filters and Focused Specialty PDF Export are complete. Typecheck passing, ready for `npx prisma db push` and Vercel deployment.
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
 - Status: Auth and database on Neon are working (as reported). Gemini model IDs have been updated using the live model catalog. Milestones 1 and 2 are complete. Structured biomarker storage, review, longitudinal charts and cached AI correlations are implemented. The Wellness section and daily mood check-in have been removed from the UI. Smart Triage Insights on each member profile now uses eleven clinical panels, marker-specific test dates, a compact cached AI summary, collapsible triage sections and panels, and tap-to-expand trend charts. Member-specific lab uploads and Gmail access roles are retained. Per-person Gmail sharing now includes Claim Your Profile, which lets an invited person take ownership of an existing profile while its creator receives Co-Manager access. Releases 1 (Polish & Trust), 2 (Home Vitals), 3 (Prescription Upload and Medicine Management), and 4 (Original Medical Files and Scan / Diagnostic Reports) are implemented. Version 0.1.0 also includes the unified medical report upload flow, with automatic lab and diagnostic extraction, shared original files and reference-checked deletion. Same-day overlap detection and smart upsert for interim and final lab and diagnostic reports are implemented. Typecheck passes. Ready to push to GitHub/Vercel and test overlapping reports, combined health checkups, pure diagnostic and pure lab PDFs with the existing Neon schema and UploadThing configuration.
@@ -670,3 +671,22 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 - Moved `"use client";` to line 1 of `src/app/(app)/family/[memberId]/member-record-card.tsx`, above the `readDiagnosticDetails` import.
 - Version 0.1.0 is ready to push to Vercel. `npm run build` exited with code 0 on the network-enabled retry after the first attempt could not fetch Fraunces and Inter from Google Fonts.
 - Next steps. Push to GitHub and verify that the Vercel deployment succeeds.
+
+## Prescription and outpatient consultation uploads (version 0.1.0)
+
+The prescription flow now accepts OPD slips with no medicines. A doctor, diagnosis, advised test or instruction is enough to review a visit. The review form shows the consultation banner and lets the user edit the visit details and add or remove medicines. When extraction fails, the form displays the error and **Save File Manually Anyway** opens manual entry with the original PDF or photo retained.
+
+Both paths upload the original to UploadThing on save. The server checks OWNER or EDITOR access and verifies the signed receipt before saving the visit and any medicines together in Neon. A zero-medicine visit uses the existing prescription record type, the title Outpatient Consultation and the `outpatient_consultation` tag. The server skips medicine insertion for that visit.
+
+| File | Changes |
+| --- | --- |
+| `prisma/schema.prisma` | Added nullable `HealthRecord.doctorName String?`, `facilityName String?` and `structuredData Json?`. Reused existing nullable `diagnosis` and `specialty`. The JSON stores `chiefComplaints`, `clinicalNotes`, `diagnosis`, `testsAdvised`, `instructions` and `followUpDate`. |
+| `src/app/api/extract/prescription/route.ts` | `POST /api/extract/prescription` requests structured OPD and prescription data, normalizes lists in `readClinicalList` and returns Gemini errors with their status. The 60-second route uses the shared Gemini 3.x model lists through `callGemini` in `src/lib/ai/gemini.ts`. |
+| `src/app/api/extract/prescription/specialties.ts` | Added Urology, Nephrology and Pulmonology to `prescriptionSpecialties` with Other as the fallback. |
+| `src/lib/ai/extract-prescription.ts` | Expanded `ReviewedPrescription`, `extractMemberPrescription`, `extractPrescriptionPage` and `mergePrescriptionPage`. `hasReadableVisitDetails` lets the existing text-first pdfjs flow accept readable consultations and request a rendered page when text yields no visit details. |
+| `src/app/(app)/family/[memberId]/member-medicines.tsx` | `createPrescriptionReview`, `uploadPrescription` and `saveReviewedPrescription` support editable structured fields, manual entry, zero medicines and the original file. |
+| `src/app/api/members/[id]/medicines/route.ts` | `POST /api/members/[id]/medicines` validates the reviewed visit, stores the structured fields and mirrors doctor and facility into `doctor_name` and `hospital_name`. Saves `fileUrl`, `fileKey`, `fileName` and `fileMimeType`. `matchesStoredVisitDetails` checks retries against the saved JSON. |
+
+**Status.** Version 0.1.0. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Mocked checks passed for zero-medicine extraction, PDF text and image fallback, error propagation, structured saves, receipt validation, access roles, manual entry and retries. Live Gemini, UploadThing, Neon and browser testing remain pending.
+
+**Next steps.** Run `npx prisma db push` to apply the three new nullable columns to Neon. Push to GitHub and deploy to Vercel. Test the Sparsh Hospital PDF, a scanned PDF and a prescription photo. Verify the consultation banner, saved fields, original file link and zero medicine rows. Exercise manual file saving after an extraction error.

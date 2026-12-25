@@ -127,6 +127,9 @@ model HealthRecord {
   title          String
   doctor_name    String?
   hospital_name  String?
+  doctorName     String?
+  facilityName   String?
+  structuredData Json?
   visit_date     String?
   diagnosis      String?
   notes          String?

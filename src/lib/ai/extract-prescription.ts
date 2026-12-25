@@ -236,8 +236,15 @@ export interface ReviewedPrescriptionMedicine {
 export interface ReviewedPrescription {
   specialty: PrescriptionSpecialty;
   doctorName: string;
+  facilityName: string;
   visitDate: string;
   visitSummary: string;
+  diagnosis: string;
+  chiefComplaints: string[];
+  clinicalNotes: string;
+  testsAdvised: string[];
+  instructions: string[];
+  followUpDate: string;
   medicines: ReviewedPrescriptionMedicine[];
 }
 
@@ -262,27 +269,43 @@ async function extractPrescriptionPage(memberId: string, page: { text: string } 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ memberId, ...page }),
   });
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
-    handleQuotaError(data);
-    throw new Error(data.error || "Couldn't extract this prescription page.");
+    if (data) handleQuotaError(data);
+    throw new Error(data?.error || `Prescription extraction failed (HTTP ${response.status} ${response.statusText}).`);
   }
+  if (!data) throw new Error("The extraction service returned an invalid response.");
   return data;
+}
+
+// A consultation can be complete even when the doctor prescribed no medicines.
+function hasReadableVisitDetails(page: ReviewedPrescription) {
+  return Boolean(page.medicines.length || page.doctorName || page.diagnosis || page.testsAdvised.length ||
+    page.instructions.length || page.chiefComplaints.length || page.clinicalNotes);
 }
 
 export async function extractMemberPrescription(memberId: string, file: File): Promise<ReviewedPrescription> {
   const result: ReviewedPrescription = {
-    specialty: "Other", doctorName: "", visitDate: "", visitSummary: "", medicines: [],
+    specialty: "Other", doctorName: "", facilityName: "", visitDate: "", visitSummary: "",
+    diagnosis: "", chiefComplaints: [], clinicalNotes: "", testsAdvised: [],
+    instructions: [], followUpDate: "", medicines: [],
   };
-  const summaries = new Set<string>();
+  const clinicalNotes = new Set<string>();
+  const diagnoses = new Set<string>();
   const medicineKeys = new Set<string>();
 
-  // Keep the first identified specialty and combine distinct medicines across pages.
+  // Keep the first visit identifiers and combine distinct findings across pages.
   function mergePrescriptionPage(page: ReviewedPrescription) {
     if (result.specialty === "Other") result.specialty = page.specialty;
     if (!result.doctorName) result.doctorName = page.doctorName;
+    if (!result.facilityName) result.facilityName = page.facilityName;
     if (!result.visitDate && isValidPrescriptionDate(page.visitDate)) result.visitDate = page.visitDate;
-    if (page.visitSummary) summaries.add(page.visitSummary);
+    if (!result.followUpDate && isValidPrescriptionDate(page.followUpDate)) result.followUpDate = page.followUpDate;
+    if (page.diagnosis) diagnoses.add(page.diagnosis);
+    if (page.clinicalNotes) clinicalNotes.add(page.clinicalNotes);
+    for (const field of ["chiefComplaints", "testsAdvised", "instructions"] as const) {
+      result[field] = [...new Set([...result[field], ...page[field]])];
+    }
     for (const medicine of page.medicines) {
       const key = [medicine.name, medicine.dosage, medicine.frequency, medicine.durationText]
         .map((value) => value.trim().toLowerCase()).join("|");
@@ -304,7 +327,7 @@ export async function extractMemberPrescription(memberId: string, file: File): P
           const input = page.kind === "text" ? { text: page.text } : { image: page.dataUrl };
           const extracted = await extractPrescriptionPage(memberId, input);
           mergePrescriptionPage(extracted);
-          if (page.kind === "text" && !extracted.medicines.length) return "render-image";
+          if (page.kind === "text" && !hasReadableVisitDetails(extracted)) return "render-image";
         } catch (error) {
           pageError = error instanceof Error ? error : new Error("Couldn't extract this prescription page.");
         }
@@ -320,7 +343,12 @@ export async function extractMemberPrescription(memberId: string, file: File): P
     const image = await preprocessImage(file);
     mergePrescriptionPage(await extractPrescriptionPage(memberId, { image }));
   }
+  result.diagnosis = [...diagnoses].join("\n");
+  result.clinicalNotes = [...clinicalNotes].join("\n");
+  result.visitSummary = result.clinicalNotes;
+  if (!hasReadableVisitDetails(result)) {
+    throw new Error("Gemini could not read any visit details or medicines from this file.");
+  }
   result.visitDate ||= getLocalPrescriptionDate();
-  result.visitSummary = [...summaries].join("\n").slice(0, 10000);
   return result;
 }
