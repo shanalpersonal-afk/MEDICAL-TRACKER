@@ -1,6 +1,6 @@
 import { handleQuotaError } from "@/lib/ai/quota-client";
 import { parseBiomarkerValue, splitBiomarkerResult } from "@/lib/lab/normalize";
-import type { ExtractedDiagnosticReport } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
+import { mergeDiagnosticMeasurements, type ExtractedDiagnosticReport } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
 import type { ExtractionMeta, PageFailureReason } from "@/app/api/lab-insights/extraction-meta";
 import type { PreparedReportPage } from "./render-report-pages";
 
@@ -228,6 +228,8 @@ export function aggregateReportPages(results: PageExtractionResult[]): Aggregate
         previous.reportType ||= section.reportType;
         previous.reportDate ||= section.reportDate;
         previous.facilityName ||= section.facilityName;
+        if (!previous.specialty || previous.specialty === "Other") previous.specialty = section.specialty;
+        previous.measurements = mergeDiagnosticMeasurements(previous.measurements, section.measurements);
         previous.keyFindings = [...new Set([...previous.keyFindings, ...section.keyFindings])];
         previous.impression = [...new Set([previous.impression, section.impression].filter(Boolean))].join("\n");
         currentPageSections.push(previous);

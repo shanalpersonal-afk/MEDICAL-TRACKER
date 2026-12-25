@@ -4,7 +4,7 @@ import { callGemini, parseJsonResponse } from "@/lib/ai/gemini";
 import { enforceQuota } from "@/lib/ai/quota";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
-import { extractedDiagnosticReportSchema } from "./diagnostic-report";
+import { diagnosticExtractionInstructions, extractedDiagnosticReportSchema } from "./diagnostic-report";
 
 const diagnosticPageSchema = z.object({
   memberId: z.string().min(1),
@@ -13,7 +13,8 @@ const diagnosticPageSchema = z.object({
 
 const DIAGNOSTIC_EXTRACTION_PROMPT = `Extract the written findings from this diagnostic report page.
 Return only JSON with these fields:
-{"reportType":null,"reportDate":null,"facilityName":null,"keyFindings":[],"impression":null}
+{"reportType":null,"reportDate":null,"facilityName":null,"specialty":null,"measurements":[],"keyFindings":[],"impression":null}
+${diagnosticExtractionInstructions}
 reportType must be one of Ultrasound, ECG, Echocardiogram, X-Ray, CT/MRI, Eye Checkup, Other diagnostic report, or null if unclear.
 Use the printed report date in YYYY-MM-DD format. Use the printed facility name.
 Copy concise key findings, including measurements, units, locations, and negations. Extract the printed impression or conclusion if present.

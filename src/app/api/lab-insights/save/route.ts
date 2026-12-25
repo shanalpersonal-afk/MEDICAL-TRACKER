@@ -7,7 +7,9 @@ import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 import { buildReviewedLabRecord, reviewedLabReportSchema } from "@/lib/lab/review";
 import { uploadedMedicalFileSchema, verifyMedicalFileReceipt } from "@/app/api/uploadthing/medical-file";
-import { diagnosticReportSchema } from "../diagnostic/diagnostic-report";
+import { diagnosticReportSchema, mergeDiagnosticMeasurements } from "../diagnostic/diagnostic-report";
+import { buildStructuredDiagnosticFields } from "../diagnostic/structured-record";
+import { getBiomarkerClinicalPanel } from "@/lib/lab/trends";
 import { duplicateModeSchema, type ReportSaveSummary } from "@/lib/lab/overlap";
 import {
   deleteUnreferencedReportFiles, findSameDayDuplicates, uniqueReviewedBiomarkers,
@@ -102,7 +104,20 @@ export async function POST(request: NextRequest) {
         // Keep prior source reports for their original files and any readings not in this upload.
         // A fully skipped lab section does not create an empty lab record.
         if (markersToSave.length) {
-          const fields = { ...buildReviewedLabRecord({ ...report, markers }), ...fileFields, ...(extractionMeta ? { extractionMeta } : {}) };
+          // Labs store a summary of the readings saved for this report in structuredData.
+          const facilityName = report.labName || null;
+          const structuredData = {
+            labName: facilityName,
+            reportDate: report.reportDate,
+            markerCount: markersToSave.length,
+            flaggedCount: markersToSave.filter(({ status }) => status === "high" || status === "low" || status === "critical").length,
+            panelNames: [...new Set(markersToSave.map((marker) => getBiomarkerClinicalPanel(marker.canonicalName)))],
+          };
+          const fields = {
+            ...buildReviewedLabRecord({ ...report, markers }),
+            facilityName, structuredData, ...fileFields,
+            ...(extractionMeta ? { extractionMeta } : {}),
+          };
           labRecord = await tx.healthRecord.upsert({
             where: { id: healthRecordId, member_id: memberId, type: "lab_report", is_deleted: false },
             create: { id: healthRecordId, member_id: memberId, ...fields },
@@ -134,6 +149,9 @@ export async function POST(request: NextRequest) {
           previous.report = {
             ...previous.report,
             facilityName: previous.report.facilityName || section.report.facilityName,
+            specialty: previous.report.specialty && previous.report.specialty !== "Other"
+              ? previous.report.specialty : section.report.specialty ?? previous.report.specialty,
+            measurements: mergeDiagnosticMeasurements(previous.report.measurements, section.report.measurements),
             keyFindings: [...new Set([...previous.report.keyFindings, ...section.report.keyFindings])],
             impression: [...new Set([previous.report.impression, section.report.impression].filter(Boolean))].join("\n"),
           };
@@ -148,9 +166,10 @@ export async function POST(request: NextRequest) {
         // Audit metadata follows the newly stored original. Skipped duplicates retain their own audit.
         if (saved.action !== "skipped") {
           originalAttached = originalAttached || !!fileFields;
-          if (extractionMeta || saved.replacedFileKey) {
-            await tx.healthRecord.update({ where: { id: saved.id }, data: { extractionMeta: extractionMeta ?? Prisma.DbNull } });
-          }
+          await tx.healthRecord.update({ where: { id: saved.id }, data: {
+            ...buildStructuredDiagnosticFields(section.report),
+            ...(extractionMeta || saved.replacedFileKey ? { extractionMeta: extractionMeta ?? Prisma.DbNull } : {}),
+          } });
         } else if (fileFields) {
           const existing = await tx.healthRecord.findUnique({ where: { id: saved.id }, select: { fileKey: true } });
           originalAttached = originalAttached || existing?.fileKey === fileFields.fileKey;

@@ -2,6 +2,7 @@
 
 ## Overview
 
+- Version 0.1.0 now saves structured lab and diagnostic report details alongside prescription and OPD records. Typecheck passing, ready to push and test.
 - Version 0.1.0 supports prescription and OPD uploads with zero medicines, structured visit details and manual file saving after extraction errors. Typecheck passing. Ready for `npx prisma db push`, GitHub/Vercel deployment and live testing.
 - Version 0.1.0 (forked MediFamily baseline, with per-person Gmail sharing). Prescription uploads, specialty filters and Focused Specialty PDF Export are complete. Typecheck passing, ready for `npx prisma db push` and Vercel deployment.
 - Initial repo audit completed. Supabase Auth has been replaced in the app login and session flow with Auth.js Google OAuth backed by Prisma.
@@ -690,3 +691,23 @@ Both paths upload the original to UploadThing on save. The server checks OWNER o
 **Status.** Version 0.1.0. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Mocked checks passed for zero-medicine extraction, PDF text and image fallback, error propagation, structured saves, receipt validation, access roles, manual entry and retries. Live Gemini, UploadThing, Neon and browser testing remain pending.
 
 **Next steps.** Run `npx prisma db push` to apply the three new nullable columns to Neon. Push to GitHub and deploy to Vercel. Test the Sparsh Hospital PDF, a scanned PDF and a prescription photo. Verify the consultation banner, saved fields, original file link and zero medicine rows. Exercise manual file saving after an extraction error.
+
+## Structured lab and diagnostic reports (version 0.1.0)
+
+Lab and radiology uploads now share the structured HealthRecord storage used by OPD visits. Lab records copy the reviewed lab name to `facilityName` and store `{ labName, reportDate, markerCount, flaggedCount, panelNames }` in `structuredData`. Counts and distinct clinical panels reflect the markers saved after same-day duplicate handling. High, low and critical results count as flagged.
+
+Diagnostic records save `facilityName`, the inferred or selected `specialty`, and a concise `diagnosis` headline based on the report impression or available findings. The full `structuredData` contains `{ reportType, facilityName, specialty, keyFindings, impression, measurements }`. Each measurement has a name, numeric value and unit. Review supports specialty changes and removal of incorrect measurements. Existing notes, original file metadata and extraction audits remain available. Older records with null structured data continue to use the existing notes renderers.
+
+| File | Changes |
+| --- | --- |
+| `src/app/api/lab-insights/route.ts` | `POST /api/lab-insights` requests specialties and measurements for single pages and batches. `normalizeExtractedPage` retains measurement-only sections and uses the page facility when needed. |
+| `src/app/api/lab-insights/diagnostic/route.ts` | `POST /api/lab-insights/diagnostic` uses the same Gemini instructions for standalone images. |
+| `src/app/api/lab-insights/diagnostic/diagnostic-report.ts` | Shared extraction instructions, measurement validation, `inferDiagnosticSpecialty` and `mergeDiagnosticMeasurements`. |
+| `src/app/api/lab-insights/diagnostic/structured-record.ts` | `buildStructuredDiagnosticFields` and `diagnosticHeadline` prepare the diagnostic columns for both save routes. |
+| `src/app/api/lab-insights/save/route.ts` | `POST /api/lab-insights/save` stores lab summaries and merged diagnostic details within the existing transaction. |
+| `src/app/api/lab-insights/diagnostic/save/route.ts` | `POST /api/lab-insights/diagnostic/save` saves structured details on diagnostic inserts and updates. |
+| `src/app/(app)/lab-insights/diagnostic-report-upload.tsx`, `report-page-extraction.ts`, `page.tsx` | Diagnostic review, page continuation merging and retries carry specialties and measurements through to save. |
+
+**Status.** Version 0.1.0. `npm run typecheck` passed on the first attempt. Mocked checks covered both extraction routes, specialty inference, PDF continuation merging, mixed saves, skipped duplicates and preservation of notes, files and audits. Ready to push and test. This update requires no additional schema changes. Live integration testing remains pending.
+
+**Next steps.** Confirm the previous OPD schema update is applied to Neon, then push to GitHub and deploy to Vercel. Test Lab, USG/ECG and OPD slip uploads, including a mixed PDF. Verify the saved fields, original file links and rendering of older records.

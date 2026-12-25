@@ -45,7 +45,7 @@ import { aggregateReportPages, buildExtractionMeta, extractPreparedReportPages, 
   type AggregatedLabInsight, type SourcedDiagnosticReport } from "./report-page-extraction";
 import type { ExtractionMeta, PageFailureReason } from "@/app/api/lab-insights/extraction-meta";
 import type { DuplicateMode, ReportSaveSummary, SameDayCheck, SameDayDuplicates } from "@/lib/lab/overlap";
-import { diagnosticReportSchema } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
+import { diagnosticReportSchema, mergeDiagnosticMeasurements } from "@/app/api/lab-insights/diagnostic/diagnostic-report";
 
 /**
  * Extract vitals (BP, sugar, temperature, SpO2) from lab markers
@@ -517,8 +517,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       section.reviewId = first.id;
       const oldFindings = matching.flatMap((previous) => previous.keyFindings);
       const oldImpressions = matching.flatMap((previous) => (previous.impression || "").split("\n"));
+      // Keep reviewed measurements and add only new values from retried pages.
+      const oldMeasurements = mergeDiagnosticMeasurements(...matching.map((item) => item.measurements));
+      const newMeasurements = (section.measurements ?? []).filter((item) =>
+        !oldMeasurements.some((old) => old.name === item.name && old.value === item.value && old.unit === item.unit));
       mergedSections.push({
         ...first,
+        specialty: first.specialty === matching[0].specialty ? section.specialty : first.specialty,
+        measurements: mergeDiagnosticMeasurements(...reviewed.map((item) => item.measurements), newMeasurements),
         reportType: first.reportType === "Other diagnostic report" && !matching[0].reportType ? section.reportType ?? first.reportType : first.reportType,
         reportDate: first.reportDate || section.reportDate || "",
         facilityName: first.facilityName || section.facilityName || "",

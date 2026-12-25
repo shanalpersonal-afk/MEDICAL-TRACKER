@@ -6,6 +6,7 @@ import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 import { uploadedMedicalFileSchema, verifyMedicalFileReceipt } from "@/app/api/uploadthing/medical-file";
 import { diagnosticReportSchema } from "../diagnostic-report";
+import { buildStructuredDiagnosticFields } from "../structured-record";
 import { duplicateModeSchema } from "@/lib/lab/overlap";
 import { deleteUnreferencedReportFiles, upsertDiagnosticReportForDate } from "@/lib/lab/same-day-reports";
 
@@ -39,8 +40,11 @@ export async function POST(request: NextRequest) {
       }
 
       const saved = await upsertDiagnosticReportForDate(tx, memberId, healthRecordId, report, fileFields, mode);
-      if (saved.action === "updated" && saved.replacedFileKey) {
-        await tx.healthRecord.update({ where: { id: saved.id }, data: { extractionMeta: Prisma.DbNull } });
+      if (saved.action !== "skipped") {
+        await tx.healthRecord.update({ where: { id: saved.id }, data: {
+          ...buildStructuredDiagnosticFields(report),
+          ...(saved.action === "updated" && saved.replacedFileKey ? { extractionMeta: Prisma.DbNull } : {}),
+        } });
       }
       return { status: 200 as const, saved };
     }, { isolationLevel: "Serializable" });
