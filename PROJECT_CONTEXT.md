@@ -611,3 +611,20 @@ Status: Auth.js and core DB code now target Neon; Prisma Client generated succes
 
 - Current version/status: Version 0.1.0. Typecheck passing, ready to deploy UX overhaul to Vercel. `npm run typecheck` passed on the first attempt. Inline regression checks passed for specimen prefixes, urine/blood separation, BUN/urea separation, PCT/procalcitonin distinction, thyroid, lipids, liver, vitamins and serum/urine protein classification. Live browser verification remains pending.
 - Next steps: **Push to GitHub/Vercel and test the redesigned Home + 4-tab Member Profile + refined clinical panels on mobile and laptop.**
+
+## Member Profile Doctor Visit Brief (version 0.1.0)
+
+- Removed the Doctor Link action from the owned Member Profile and replaced its JSON export with **Export PDF**. Owners, Editors and Viewers can download the jsPDF brief from their profile header. Share and Edit retain their existing permissions.
+- The brief includes patient details, active long-term medicines, latest home vitals, flagged labs by clinical panel with previous readings, a compact normal-panel list, the five most recent matching diagnostic reports and the cached AI summary when available. Stale summaries carry a notice. The filename uses the member name and local export date.
+- The layout targets one or two pages. Long records continue onto additional pages to preserve clinical text.
+
+| File | Export functions and changes |
+| --- | --- |
+| `src/app/(app)/family/[memberId]/page.tsx` | `OwnedMemberDetail` replaces `handleDownloadReport` and Doctor Link with `ExportPdfButton` |
+| `src/app/(app)/family/[memberId]/shared-member-profile.tsx` | `SharedMemberProfile` exposes the button to Editors and Viewers |
+| `src/app/(app)/family/[memberId]/export-pdf-button.tsx` | `ExportPdfButton`, `fetchBriefData`, `downloadDoctorBrief` load current member data and save the PDF |
+| `src/lib/export/doctor-brief-pdf.ts` | `classifyBriefMarkers`, `createDoctorBriefPdf`, `ensurePageSpace`, `writeText` and `writeRow` classify, wrap and paginate the brief |
+| `src/lib/export/diagnostic-details.ts` and `src/app/(app)/family/[memberId]/member-record-card.tsx` | Extracted `readDiagnosticDetails` for use by both the PDF and Timeline |
+
+- Current status: Version 0.1.0. Typecheck passing on the second run after correcting two field names. PDF smoke checks with sample data passed for an empty profile, a two-page brief and a long impression spanning additional pages. Ready to push and test PDF export.
+- Next steps: Push to GitHub/Vercel and test exporting a PDF on mobile and laptop with Owner, Editor and Viewer access. Check the downloaded filename, clinical data and page layout against the profile.

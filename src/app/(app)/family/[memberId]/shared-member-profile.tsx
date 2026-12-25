@@ -9,6 +9,7 @@ import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insigh
 import type { AccessibleMember, MemberHealthRecord } from "../use-member-access";
 import { MemberRecordCard } from "./member-record-card";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
+import { ExportPdfButton } from "./export-pdf-button";
 import { MemberMedicines } from "./member-medicines";
 
 import { MemberProfileTabs, type MemberProfileTab } from "./member-profile-tabs";
@@ -45,8 +46,11 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
               <Link href={`/lab-insights?memberId=${encodeURIComponent(member.id)}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-300 px-2 py-2.5 text-center text-sm font-bold text-teal-950"><Plus className="h-4 w-4 shrink-0" /> Upload Report</Link>
               <LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} />
             </div>
-            <Link href={`/family/${member.id}/edit`} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 px-3 py-2 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>
           </div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportPdfButton member={member} records={records} />
+            {canWrite && <Link href={`/family/${member.id}/edit`} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 px-3 py-2 text-sm font-semibold"><UserRoundPen className="h-4 w-4" /> Edit</Link>}
+          </div>
         </section>
 
         <MemberProfileTabs activeTab={activeTab} onSelectTab={setActiveTab} />

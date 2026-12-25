@@ -6,8 +6,6 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Edit,
-  Download,
-  Share2,
   Search,
   FileText,
   Plus,
@@ -24,7 +22,6 @@ import { useRecords } from "@/hooks/use-records";
 import { RELATION_LABELS, RECORD_TYPE_LABELS } from "@/constants/config";
 import type { RecordType } from "@/lib/db/schema";
 import { toast } from "sonner";
-import { db } from "@/lib/db/dexie";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { cn } from "@/lib/utils";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
@@ -33,6 +30,7 @@ import { MemberRecordCard } from "./member-record-card";
 import { ShareProfileDialog } from "./share-profile-dialog";
 import { SharedMemberProfile } from "./shared-member-profile";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
+import { ExportPdfButton } from "./export-pdf-button";
 import { MemberMedicines } from "./member-medicines";
 
 import { MemberProfileTabs, type MemberProfileTab } from "./member-profile-tabs";
@@ -102,48 +100,6 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
   );
   const recordCount = (records || []).length;
   const latestRecord = (records || [])[0];
-
-  const handleDownloadReport = async () => {
-    if (!member) return;
-    try {
-      const [localMemberRecords, localMedicines] = await Promise.all([
-        db.records.filter((r) => r.member_id === memberId && !r.is_deleted).toArray(),
-        db.medicines.filter((m) => m.member_id === memberId && !m.is_deleted).toArray(),
-      ]);
-      const memberRecords = [
-        ...serverData.records.map((record) => ({ ...localMemberRecords.find((local) => local.id === record.id), ...record })),
-        ...localMemberRecords.filter((local) => !serverData.records.some((record) => record.id === local.id) && !serverData.deletedRecordIds?.includes(local.id)),
-      ];
-      const medicines = [...localMedicines, ...serverData.medicines.filter((medicine) => !localMedicines.some((local) => local.id === medicine.id))];
-      const report = {
-        exportedAt: new Date().toISOString(),
-        member: {
-          name: member.name,
-          relation: member.relation,
-          blood_group: member.blood_group,
-          date_of_birth: member.date_of_birth,
-          allergies: member.allergies,
-          chronic_conditions: member.chronic_conditions,
-        },
-        records: memberRecords.map(({ local_image_blobs, ...rest }) => rest),
-        medicines,
-      };
-      const blob = new Blob([JSON.stringify(report, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${member.name.replace(/\s+/g, "-")}-health-report-${
-        new Date().toISOString().split("T")[0]
-      }.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast.success("Report downloaded");
-    } catch {
-      toast.error("Failed to download report");
-    }
-  };
 
   if (isLoading) {
     return (
@@ -238,8 +194,7 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mt-2">
-          <button onClick={handleDownloadReport} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/20 px-3 text-xs font-semibold"><Download className="h-3.5 w-3.5" /> Export</button>
-          <Link href={`/family/${memberId}/share`} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/20 px-3 text-xs font-semibold"><Share2 className="h-3.5 w-3.5" /> Doctor Link</Link>
+          <ExportPdfButton member={member} records={records} />
           {serverData.member.accessRole === "OWNER" && <ShareProfileDialog memberId={memberId} memberName={member.name} />}
         </div>
       </div>

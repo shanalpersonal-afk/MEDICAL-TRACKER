@@ -1,0 +1,219 @@
+import { jsPDF } from "jspdf";
+import { VITAL_CONFIG, type VitalReading } from "@/app/api/members/[id]/vitals/vitals-model";
+import type { HealthRecord, Member } from "@/lib/db/schema";
+import { classifyMemberBiomarkers, type MemberTrendData } from "@/lib/lab/trends";
+import { readDiagnosticDetails } from "./diagnostic-details";
+
+export interface BriefMedicine {
+  name: string;
+  dosage: string;
+  frequency: string;
+  doctorName: string;
+  prescribedDate: string;
+  courseType: string;
+  isActive: boolean;
+}
+
+export function classifyBriefMarkers(trends: MemberTrendData) {
+  return classifyMemberBiomarkers(trends.groups);
+}
+
+interface DoctorBrief {
+  member: Member;
+  medicines: BriefMedicine[];
+  vitals: VitalReading[];
+  records: HealthRecord[];
+  triage: ReturnType<typeof classifyBriefMarkers>;
+  insight: MemberTrendData["insight"];
+}
+
+function formatDate(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric", month: "short", year: "numeric",
+    timeZone: value.includes("T") ? undefined : "UTC",
+  });
+}
+
+function patientAge(birthDate: string | null | undefined, today: string) {
+  if (!birthDate || !formatDate(birthDate) || birthDate.slice(0, 10) > today) return "Unknown";
+  const years = Number(today.slice(0, 4)) - Number(birthDate.slice(0, 4));
+  return years - Number(today.slice(5) < birthDate.slice(5, 10));
+}
+
+export function createDoctorBriefPdf({ member, medicines, vitals, records, triage, insight }: DoctorBrief) {
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  const now = new Date();
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map(value => String(value).padStart(2, "0")).join("-");
+  const name = member.name.trim().replace(/[\\/:*?"<>|\s]+/g, "-") || "Member";
+  const filename = `${name}-Health-Brief-${today}.pdf`;
+  const margin = 36;
+  const width = doc.internal.pageSize.getWidth() - margin * 2;
+  const bottom = doc.internal.pageSize.getHeight() - margin;
+  let y = margin;
+
+  // Keep headings with the first line and split long paragraphs at line boundaries.
+  function ensurePageSpace(height: number) {
+    if (y + height <= bottom) return;
+    doc.addPage();
+    y = margin;
+  }
+
+  function writeText(value: string, size = 10, bold = false, color = "#223444") {
+    doc.setFont("helvetica", bold ? "bold" : "normal");
+    doc.setFontSize(size);
+    doc.setTextColor(color);
+    const lines: string[] = doc.splitTextToSize(value, width);
+    for (const line of lines) {
+      ensurePageSpace(size + 4);
+      doc.text(line, margin, y + size);
+      y += size + 4;
+    }
+  }
+
+  function section(title: string) {
+    ensurePageSpace(50);
+    y += 10;
+    doc.setDrawColor("#c8d9d8");
+    doc.line(margin, y, margin + width, y);
+    y += 4;
+    writeText(title, 13, true, "#09665f");
+  }
+
+  // Wrap each column independently and keep short rows together across page breaks.
+  function writeRow(cells: string[], columnWidths: number[], heading = false) {
+    const size = heading ? 9 : 10;
+    doc.setFont("helvetica", heading ? "bold" : "normal");
+    doc.setFontSize(size);
+    doc.setTextColor(heading ? "#536579" : "#223444");
+    const columns: string[][] = cells.map((cell, index) => doc.splitTextToSize(cell, columnWidths[index] - 6));
+    const lineCount = Math.max(...columns.map(lines => lines.length));
+    const lineHeight = size + 3;
+    const height = lineCount * lineHeight + 4;
+    if (height <= bottom - margin) ensurePageSpace(height);
+    for (let line = 0; line < lineCount; line++) {
+      ensurePageSpace(lineHeight);
+      let x = margin;
+      columns.forEach((lines, index) => {
+        if (lines[line]) doc.text(lines[line], x, y + size);
+        x += columnWidths[index];
+      });
+      y += lineHeight;
+    }
+    y += 4;
+  }
+
+  // Patient identity and the local date of export.
+  writeText("DOCTOR VISIT BRIEF", 10, true, "#09665f");
+  writeText(member.name, 21, true);
+  writeText(`Age ${patientAge(member.date_of_birth, today)}    |    Blood group ${member.blood_group || "Unknown"}    |    Generated ${formatDate(today)}`);
+
+  // Include only ongoing long-term prescriptions.
+  section("Active long-term medicines");
+  const active = medicines.filter(med => med.isActive && med.courseType === "long_term");
+  if (!active.length) writeText("None recorded");
+  const medicineWidths = [150, 86, 112, width - 348];
+  if (active.length) writeRow(["Medicine", "Dosage", "Frequency", "Doctor / date"], medicineWidths, true);
+  for (const med of active) {
+    writeRow([
+      med.name, med.dosage || "-", med.frequency?.replaceAll("_", " ") || "-",
+      [med.doctorName, formatDate(med.prescribedDate)].filter(Boolean).join(" / ") || "-",
+    ], medicineWidths);
+  }
+
+  // Select the newest measurement for each home vital, including sugar timing.
+  section("Latest home vitals");
+  const recent = [...vitals].sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt));
+  const selected = [
+    recent.find(v => v.type === "bp"),
+    recent.find(v => v.type === "sugar" || v.type.endsWith("_sugar")),
+    recent.find(v => v.type === "weight"),
+  ];
+  for (const reading of selected) {
+    if (!reading) continue;
+    const value = reading.type === "bp" ? `${reading.value.systolic}/${reading.value.diastolic}` : reading.value;
+    const label = reading.type === "bp" || reading.type === "weight" ? VITAL_CONFIG[reading.type].label : `Blood sugar (${VITAL_CONFIG[reading.type].label})`;
+    writeText(`${label}    |    ${value} ${reading.unit}    |    ${formatDate(reading.recordedAt)}`);
+  }
+  if (!selected.some(Boolean)) writeText("None recorded");
+
+  // Group flagged results by panel and keep normal panels to a short list.
+  section("Flagged lab markers");
+  const flagged = [...triage.needsAttention, ...triage.degraded];
+  if (!flagged.length) writeText("No flagged markers recorded");
+  const panels = new Set(flagged.map(marker => marker.clinicalPanel));
+  const labWidths = [115, 110, 78, 100, width - 403];
+  for (const panel of panels) {
+    ensurePageSpace(60);
+    writeText(panel, 10, true, "#09665f");
+    writeRow(["Marker", "Latest / date", "Reference", "Status", "Previous / date"], labWidths, true);
+    for (const marker of flagged.filter(item => item.clinicalPanel === panel)) {
+      const { latest, previous } = marker;
+      const range = latest.refLow != null && latest.refHigh != null
+        ? `${latest.refLow} - ${latest.refHigh}`
+        : latest.refLow != null ? `>= ${latest.refLow}` : latest.refHigh != null ? `<= ${latest.refHigh}` : "-";
+      const status = triage.degraded.includes(marker) ? "Degraded" : `Needs attention (${marker.status})`;
+      writeRow([
+        marker.name,
+        `${latest.value ?? latest.valueText ?? "-"} ${latest.unit || ""}\n${formatDate(marker.latestReportDate)}`,
+        range, status,
+        previous ? `${previous.value ?? previous.valueText ?? "-"} ${previous.unit || ""}\n${formatDate(marker.previousReportDate)}` : "First report",
+      ], labWidths);
+    }
+  }
+
+  const remaining = [...triage.improved, ...triage.stable];
+  const normalPanels = new Set(remaining.filter(marker => marker.status === "normal").map(marker => marker.clinicalPanel));
+  for (const marker of remaining) {
+    if (marker.status !== "normal") normalPanels.delete(marker.clinicalPanel);
+  }
+  for (const panel of panels) normalPanels.delete(panel);
+  if (normalPanels.size) {
+    const labels = [...normalPanels].map(panel => panel.match(/\(([^)]+)\)/)?.[1] ?? panel.split(/ & | \/ /)[0]);
+    writeText(`Normal panels: ${labels.join(", ")}`, 9, false, "#09665f");
+  }
+
+  // Read the five newest diagnostic impressions from structured record notes.
+  section("Recent scans and diagnostic impressions");
+  const scans = records.filter(record => !record.is_deleted)
+    .map(record => ({ date: record.visit_date || record.created_at, title: record.title, details: readDiagnosticDetails(record) }))
+    .filter(scan => scan.details && /usg|ultrasound|echo|ecg|ekg|x[ -]?ray|eye|ophthalm/i.test(`${scan.details.reportType} ${scan.title}`))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  if (!scans.length) writeText("None recorded");
+  for (const { date, details } of scans) {
+    if (!details) continue;
+    ensurePageSpace(30);
+    writeText(`${details.reportType}  |  ${formatDate(date)}`, 10, true);
+    writeText(details.impression || details.keyFindings.join(". ") || "No impression recorded");
+  }
+
+  // Use saved analysis only and include the informational disclaimer.
+  if (insight) {
+    section("AI clinical summary");
+    const { summary } = insight;
+    writeText(`Saved ${formatDate(insight.updatedAt)}${insight.isStale ? " - Records have changed since this analysis." : ""}`, 9, false, "#536579");
+    for (const [label, findings] of [
+      ["Worsened", summary.worsened],
+      ["Improved", summary.improved],
+      ["Stable", summary.stable],
+      ["Patterns", summary.correlations],
+      ["Limitations", [summary.limitations]],
+    ] as const) {
+      if (findings.some(Boolean)) writeText(`${label}: ${findings.filter(Boolean).join(" ")}`);
+    }
+  }
+  y += 10;
+  writeText("For information only. Please verify findings against the original records with your clinician.", 9, false, "#536579");
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor("#536579");
+    doc.text(`Health brief   |   ${formatDate(today)}   |   ${page} / ${pages}`, margin + width, bottom + 18, { align: "right" });
+  }
+  return { document: doc, filename };
+}

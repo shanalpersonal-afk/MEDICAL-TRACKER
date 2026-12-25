@@ -1,3 +1,4 @@
+import { readDiagnosticDetails } from "@/lib/export/diagnostic-details";
 "use client";
 
 import { useState } from "react";
@@ -32,21 +33,6 @@ function ReportNotes({ notes }: { notes: string }) {
     }
   } catch { /* Older records contain plain text notes. */ }
   return <p className="whitespace-pre-wrap text-sm">{notes}</p>;
-}
-
-function readDiagnosticDetails(record: MemberHealthRecord): { reportType: string; keyFindings: string[]; impression: string } | null {
-  if (!record.tags.includes("diagnostic_report")) return null;
-  try {
-    const details = JSON.parse(record.notes || "");
-    if (details._type !== "diagnostic_report_v1") return null;
-    return {
-      reportType: typeof details.reportType === "string" ? details.reportType : record.title,
-      keyFindings: Array.isArray(details.keyFindings) ? details.keyFindings.filter((finding: unknown): finding is string => typeof finding === "string") : [],
-      impression: typeof details.impression === "string" ? details.impression : "",
-    };
-  } catch {
-    return null;
-  }
 }
 
 export function MemberRecordCard({ record, canWrite, reload, owned = false, hasLocalRecord = false }: {
