@@ -2,6 +2,7 @@
 
 ## Overview
 
+- Version 0.1.0 completes Option 2, the Visual Month-by-Month Medical Timeline. Typecheck passes. Ready for the production build and Vercel deployment.
 - Version 0.1.0 adds Medical Baseline to member profiles, all Doctor Visit PDFs and AI Clinical Summary context. Run `npx prisma db push` before deploying to Vercel.
 - Version 0.1.0 includes a one-time structured record backfill. Typecheck passing, ready to run locally against Neon. See the Terminal commands below.
 - Version 0.1.0 now saves structured lab and diagnostic report details alongside prescription and OPD records. Typecheck passing, ready to push and test.
@@ -752,3 +753,23 @@ Owned and shared profiles show allergies, chronic conditions and past surgeries 
 **Status.** Version 0.1.0. `npx prisma generate` and `npm run typecheck` passed on the first attempt. Ready for `npx prisma db push` and Vercel deployment. Mocked API checks covered permissions, validation, normalization and partial updates. Local checks verified both PDF formats and the AI context and cache hash.
 
 **Next steps.** Run `npx prisma db push` to add the two columns to Neon, then push to GitHub and deploy to Vercel. Test adding and editing baseline entries, verify Viewer access, export both PDF formats and refresh the AI Clinical Summary. Live browser, Neon and Gemini testing remain pending.
+
+## Option 2. Visual Month-by-Month Medical Timeline (version 0.1.0)
+
+The Records tab groups visits, labs and scans by month on owned and shared profiles. Visit cards include nested medicines. Search and Diagnosis, Type and Specialty filters cover the full history. The Pending Tests Advised checklist links to result uploads and keeps completed tests in a collapsed section. Owners and Editors can mark tests done or undone. Viewers have read-only access.
+
+| File | Changes |
+| --- | --- |
+| `src/app/api/members/[id]/records/route.ts` | New `GET /api/members/[id]/records` filters before pagination and returns newest-first records, linked medicines and `nextOffset`. |
+| `src/app/api/members/[id]/records/[recordId]/route.ts` | Extended `PATCH` to accept `{ test, completed }` and persist `structuredData.completedTests` after checking write access. |
+| `src/app/api/members/[id]/records/timeline.ts` | Shared `timelineCategory`, `recordDate`, `readStructuredData` and `readClinicalList` helpers. |
+| `src/app/(app)/family/[memberId]/member-timeline.tsx` | `MemberTimeline`, `groupRecordsByMonth`, `FilterPills`, `TestsAdvisedChecklist` and `saveTestCompletion` handle filtering, pagination and checklist updates. |
+| `src/app/(app)/family/[memberId]/member-record-card.tsx` | `MemberRecordCard`, `ClinicalChips` and `VisitMedicines` display clinical summaries and nested medicines. |
+| `src/app/(app)/family/[memberId]/page.tsx` and `src/app/(app)/family/[memberId]/shared-member-profile.tsx` | `OwnedMemberDetail` and `SharedMemberProfile` use the shared timeline. |
+| `src/app/(app)/family/use-member-access.ts` | Fixed `MemberHealthRecord` typing by adding optional structured clinical data, doctor and facility names, and linked medicines. |
+
+**Status.** Version 0.1.0. `npm run typecheck` passed with zero errors on the first attempt after the typing fix. Ready to run `npm run build` and deploy to Vercel after it passes.
+
+**Performance.** The timeline endpoint returns 20 records per page. The initial profile request still fetches the full record list for filter options, the checklist and PDF export. This is acceptable for now. Revisit the initial payload at 100+ records.
+
+**Next steps.** Run the production build, push to GitHub and deploy to Vercel. Test the timeline with Sparsh Hospital OPD and lab reports, then proceed to Option 3, WhatsApp PDF Share.

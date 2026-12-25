@@ -15,6 +15,30 @@ export type AccessibleMember = Member & {
 
 export type MemberHealthRecord = HealthRecord & {
   specialty?: string | null;
+  doctorName?: string | null;
+  facilityName?: string | null;
+  structuredData?: {
+    testsAdvised?: string[];
+    completedTests?: string[];
+    instructions?: string[];
+    diagnosis?: string | null;
+    impression?: string | null;
+    keyFindings?: string[];
+    reportType?: string;
+    labName?: string;
+    markerCount?: number;
+    flaggedCount?: number;
+    panelNames?: string[];
+    [field: string]: unknown;
+  } | null;
+  medicines?: {
+    id: string;
+    name: string;
+    dosage: string | null;
+    frequency: string | null;
+    courseType: string;
+    isActive: boolean;
+  }[];
   fileUrl?: string | null;
   fileKey?: string | null;
   fileName?: string | null;

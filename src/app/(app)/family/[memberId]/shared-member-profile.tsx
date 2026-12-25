@@ -2,30 +2,25 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Plus, Search, UserRoundPen } from "lucide-react";
+import { Plus, UserRoundPen } from "lucide-react";
 import { AppHeader } from "@/components/layout/app-header";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
 import type { AccessibleMember, MemberHealthRecord } from "../use-member-access";
-import { MemberRecordCard } from "./member-record-card";
+import { MemberTimeline } from "./member-timeline";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
 import { ExportPdfButton } from "./export-pdf-button";
 import { MedicalBaselineStrip } from "./medical-baseline";
 import { readMedicalBaseline } from "@/app/api/members/medical-baseline";
 import { MemberMedicines } from "./member-medicines";
-import { useSpecialtyFilter } from "./specialty-filters";
 
 import { MemberProfileTabs, type MemberProfileTab } from "./member-profile-tabs";
 
 export function SharedMemberProfile({ member, records, reload }: { member: AccessibleMember; records: MemberHealthRecord[]; reload: () => void }) {
   const homeVitals = useHomeVitals(member.id);
   const [activeTab, setActiveTab] = useState<MemberProfileTab>("insights");
-  const [search, setSearch] = useState("");
   const canWrite = member.accessRole === "EDITOR";
   const baseline = readMedicalBaseline(member);
-  const { pills, filteredItems } = useSpecialtyFilter(records);
-  const filtered = [...filteredItems].sort((a, b) => (b.visit_date || b.created_at).localeCompare(a.visit_date || a.created_at)).filter((record) => [record.title, record.doctor_name, record.diagnosis, record.hospital_name, record.notes].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())));
-
   return (
     <div className="max-w-5xl mx-auto pb-6">
       <AppHeader title="Shared profile" showBack />
@@ -65,15 +60,8 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
         </div>
 
         <section hidden={activeTab !== "records"} className="space-y-3">
-          <h2 className="text-base font-bold">Records &amp; Timeline ({records.length})</h2>
-          {pills}
-          <div className="relative">
-            <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-            <input className="w-full rounded-xl border bg-background p-2.5 pl-10 text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records" aria-label="Search records" />
-          </div>
-          {filtered.length === 0 ? <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{records.length ? "No matching records." : "No saved records yet."}</p> : filtered.map((record) => (
-            <MemberRecordCard key={record.id} record={record} canWrite={canWrite} reload={reload} />
-          ))}
+          <MemberTimeline memberId={member.id} records={records} canWrite={canWrite}
+            active={activeTab === "records"} reload={reload} />
         </section>
       </div>
     </div>

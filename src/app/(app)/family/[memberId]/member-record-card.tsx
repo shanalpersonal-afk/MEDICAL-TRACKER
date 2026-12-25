@@ -3,11 +3,12 @@
 import { readDiagnosticDetails } from "@/lib/export/diagnostic-details";
 import { useState } from "react";
 import Link from "next/link";
-import { ExternalLink, FileText } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { RECORD_TYPE_LABELS } from "@/constants/config";
+import { readClinicalList, readStructuredData, recordDate, timelineCategory } from "@/app/api/members/[id]/records/timeline";
 import type { MemberHealthRecord } from "../use-member-access";
 import { SpecialtyBadge } from "./specialty-filters";
 import { db } from "@/lib/db/dexie";
@@ -36,8 +37,51 @@ function ReportNotes({ notes }: { notes: string }) {
   return <p className="whitespace-pre-wrap text-sm">{notes}</p>;
 }
 
+export type TimelineRecord = MemberHealthRecord & {
+  doctorName?: string | null;
+  facilityName?: string | null;
+  structuredData?: unknown;
+  medicines?: {
+    id: string;
+    name: string;
+    dosage: string | null;
+    frequency: string | null;
+    courseType: string;
+    isActive: boolean;
+  }[];
+};
+
+const badgeColors = {
+  "Visits & Rx": "bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
+  Labs: "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200",
+  Scans: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  Other: "bg-muted text-foreground",
+};
+
+function ClinicalChips({ labels }: { labels: string[] }) {
+  return <div className="flex flex-wrap gap-1.5">
+    {labels.map((label) => <span key={label} className="rounded-lg bg-muted px-2 py-1 text-xs break-words">{label}</span>)}
+  </div>;
+}
+
+// Keep prescribed medicines together inside the visit that generated them.
+function VisitMedicines({ medicines }: { medicines: NonNullable<TimelineRecord["medicines"]> }) {
+  return <details className="rounded-lg border px-3 py-2 text-sm">
+    <summary className="cursor-pointer font-semibold">Medicines ({medicines.length})</summary>
+    <ul className="mt-2 divide-y">
+      {medicines.map((medicine) => <li key={medicine.id} className="py-2">
+        <p className="font-medium">{medicine.name}</p>
+        <p className="text-xs text-muted-foreground">
+          {[medicine.dosage, medicine.frequency, medicine.courseType.replaceAll("_", " "), medicine.isActive ? "Active" : "Inactive"]
+            .filter(Boolean).join(" · ")}
+        </p>
+      </li>)}
+    </ul>
+  </details>;
+}
+
 export function MemberRecordCard({ record, canWrite, reload, owned = false, hasLocalRecord = false }: {
-  record: MemberHealthRecord;
+  record: TimelineRecord;
   canWrite: boolean;
   reload: () => void;
   owned?: boolean;
@@ -48,15 +92,23 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
   const [busy, setBusy] = useState(false);
   const parsedAudit = extractionMetaSchema.safeParse(record.extractionMeta);
   const extractionMeta = parsedAudit.success ? parsedAudit.data : null;
-  const diagnostic = readDiagnosticDetails(record);
-  const recordType = diagnostic?.reportType ?? (record.tags.includes("medical_report_attachment") ? "Medical Report" : record.type === "lab_report" ? "Lab Report" : record.type === "prescription" ? "Prescription" : RECORD_TYPE_LABELS[record.type] ?? record.type);
-  let summary = record.type === "prescription" ? record.notes : null;
-  if (record.type === "lab_report" && record.notes) {
-    try {
-      const lab = JSON.parse(record.notes);
-      if (lab._type === "lab_analysis_v1" && typeof lab.summary === "string") summary = lab.summary;
-    } catch { /* Legacy lab records may contain plain text. */ }
-  }
+  const category = timelineCategory(record);
+  const data = readStructuredData(record.structuredData);
+  const diagnostic = category === "Scans" ? readDiagnosticDetails(record) : null;
+  const reportType = typeof data.reportType === "string" ? data.reportType : diagnostic?.reportType;
+  const recordType = reportType || (category === "Labs" ? "Lab Report" :
+    record.tags.includes("outpatient_consultation") ? "OPD Visit" :
+    record.tags.includes("medical_report_attachment") ? "Medical Report" :
+    RECORD_TYPE_LABELS[record.type] ?? record.type);
+  const doctor = record.doctorName || record.doctor_name;
+  const facility = record.facilityName || record.hospital_name || (typeof data.labName === "string" ? data.labName : "");
+  const impression = typeof data.impression === "string" ? data.impression : diagnostic?.impression;
+  const findings = readClinicalList(data.keyFindings ?? diagnostic?.keyFindings);
+  const tests = readClinicalList(data.testsAdvised);
+  const instructions = readClinicalList(data.instructions);
+  const panels = readClinicalList(data.panelNames);
+  const hasLabSummary = category === "Labs" && typeof data.markerCount === "number";
+  const headline = category === "Scans" ? impression || record.diagnosis : category === "Labs" ? facility : record.diagnosis;
   const endpoint = `/api/members/${encodeURIComponent(record.member_id)}/records/${encodeURIComponent(record.id)}`;
 
   async function changeRecord(method: "PATCH" | "DELETE") {
@@ -88,27 +140,43 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
     }
   }
 
-  return <article id={`record-${record.id}`} className="rounded-xl border bg-card p-4 space-y-3">
-    <div className="flex items-start gap-3">
-      <FileText className="mt-1 h-5 w-5 shrink-0 text-primary" />
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{recordType}</span>
-          <SpecialtyBadge specialty={record.specialty} />
-        </div>
-        <h3 className="font-semibold text-sm break-words">{record.title}</h3>
-        <p className="text-xs text-muted-foreground">{record.visit_date || record.created_at.slice(0, 10)}{record.hospital_name ? ` · ${record.hospital_name}` : ""}</p>
-      </div>
+  return <article id={`record-${record.id}`} className="space-y-3 rounded-2xl border bg-card p-4 break-words">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${badgeColors[category]}`}>{recordType}</span>
+      <SpecialtyBadge specialty={record.specialty} />
+      <time className="ml-auto text-xs text-muted-foreground">{recordDate(record)}</time>
     </div>
-    {record.doctor_name && <p className="text-sm">Doctor · {record.doctor_name}</p>}
-    {diagnostic ? <>
-      {diagnostic.keyFindings.length > 0 && <div className="space-y-1"><h4 className="text-sm font-medium">Key findings</h4><ul className="list-disc pl-5 text-sm space-y-1">{diagnostic.keyFindings.map((finding, index) => <li key={index}>{finding}</li>)}</ul></div>}
-      {diagnostic.impression && <div className="space-y-1"><h4 className="text-sm font-medium">Impression</h4><p className="whitespace-pre-wrap text-sm">{diagnostic.impression}</p></div>}
-    </> : <>
-      {record.diagnosis && <p className="whitespace-pre-wrap text-sm">{record.diagnosis}</p>}
-      {summary && <p className="whitespace-pre-wrap text-sm">{summary}</p>}
-      {record.notes && record.notes !== summary && <details className="text-sm"><summary className="cursor-pointer font-medium">Report details</summary><div className="pt-2"><ReportNotes notes={record.notes} /></div></details>}
+    <div className="space-y-1">
+      <h3 className="whitespace-pre-wrap text-base font-bold">{headline || record.title}</h3>
+      {headline && record.title !== headline && <p className="text-sm text-muted-foreground">{record.title}</p>}
+      {(doctor || (facility && facility !== headline)) && <p className="text-sm">
+        {[doctor, facility !== headline && facility].filter(Boolean).join(" · ")}
+      </p>}
+    </div>
+    {category === "Visits & Rx" && <>
+      {tests.length > 0 && <div className="space-y-1">
+        <h4 className="text-sm font-semibold">Tests Advised</h4>
+        <ClinicalChips labels={tests} />
+      </div>}
+      {instructions.length > 0 && <div className="text-sm">
+        <h4 className="font-semibold">Instructions</h4>
+        <p className="whitespace-pre-wrap">{instructions.join("\n")}</p>
+      </div>}
+      {!!record.medicines?.length && <VisitMedicines medicines={record.medicines} />}
     </>}
+    {hasLabSummary && <div className="space-y-2">
+      <p className="text-sm font-medium">{String(data.markerCount)} markers • {typeof data.flaggedCount === "number" ? data.flaggedCount : 0} flagged</p>
+      <ClinicalChips labels={panels} />
+    </div>}
+    {category === "Scans" && findings.length > 0 && <details className="text-sm">
+      <summary className="cursor-pointer font-semibold">Key Findings ({findings.length})</summary>
+      <ul className="mt-2 list-disc space-y-1 pl-5">{findings.map((finding) => <li key={finding}>{finding}</li>)}</ul>
+    </details>}
+    {record.notes && !diagnostic && !impression && !findings.length && (category === "Labs" ? (
+      <details className="text-sm"><summary className="cursor-pointer font-medium">Report details</summary>
+        <div className="pt-2"><ReportNotes notes={record.notes} /></div>
+      </details>
+    ) : <p className="whitespace-pre-wrap text-sm">{record.notes}</p>)}
     {/* Original file viewing is available to every member access role. */}
     {record.fileUrl && <div className="flex flex-wrap items-center gap-2">
       <a href={`${endpoint}?original=1`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 text-sm font-semibold text-primary"><ExternalLink className="h-4 w-4" /> View Original File</a>
