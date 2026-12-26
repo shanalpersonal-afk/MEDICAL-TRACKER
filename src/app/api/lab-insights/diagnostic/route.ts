@@ -13,7 +13,8 @@ const diagnosticPageSchema = z.object({
 
 const DIAGNOSTIC_EXTRACTION_PROMPT = `Extract the written findings from this diagnostic report page.
 Return only JSON with these fields:
-{"reportType":null,"reportDate":null,"facilityName":null,"specialty":null,"measurements":[],"keyFindings":[],"impression":null}
+{"reportType":null,"reportDate":null,"facilityName":null,"specialty":null,"measurements":[],"keyFindings":[],"diagnosis":null,"impression":null}
+Use only a 1–3 word name for the main explicitly reported condition in diagnosis (e.g. Fatty Liver, Kidney Stones, UTI). Use null for normal findings, routine labs or no stated condition. Keep the full printed sentence, including qualifiers and measurements, in impression. Never infer a diagnosis from lab values.
 ${diagnosticExtractionInstructions}
 reportType must be one of Ultrasound, ECG, Echocardiogram, X-Ray, CT/MRI, Eye Checkup, Other diagnostic report, or null if unclear.
 Use the printed report date in YYYY-MM-DD format. Use the printed facility name.

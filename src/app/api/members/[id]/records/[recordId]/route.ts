@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readClinicalList, readStructuredData, timelineCategory } from "../timeline";
-import type { Prisma } from "@prisma/client";
+import { saveAdvisedTest } from "../advised-test-links";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { getAuthenticatedUser } from "@/lib/auth/session";
@@ -11,7 +10,12 @@ import { deleteMedicalFiles, getMedicalFileViewUrl } from "@/app/api/uploadthing
 type Context = { params: Promise<{ id: string; recordId: string }> };
 const recordUpdateSchema = z.union([
   z.object({ title: z.string().trim().min(1).max(200) }).strict(),
-  z.object({ test: z.string().trim().min(1), completed: z.boolean() }).strict(),
+  z.object({
+    test: z.string().trim().min(1),
+    completed: z.boolean().optional(),
+    linkedRecordId: z.string().trim().min(1).nullable().optional(),
+  }).strict().refine(({ completed, linkedRecordId }) =>
+    (completed !== undefined || linkedRecordId !== undefined) && !(completed === false && linkedRecordId)),
 ]);
 
 export async function GET(request: NextRequest, { params }: Context) {
@@ -45,27 +49,9 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     if (!parsed.success) return NextResponse.json({ error: "Invalid record update." }, { status: 400 });
     if ("test" in parsed.data) {
-      const { test, completed } = parsed.data;
-      // Lock the visit before merging checklist changes from different editors.
-      const [record] = await tx.$queryRaw<{ type: string; tags: string[]; structuredData: unknown }[]>`
-        SELECT type, tags, "structuredData" FROM health_records
-        WHERE id = ${recordId} AND member_id = ${id} AND is_deleted = false
-        FOR UPDATE
-      `;
-      if (!record) return NextResponse.json({ error: "Record not found" }, { status: 404 });
-      const data = readStructuredData(record.structuredData);
-      if (timelineCategory(record) !== "Visits & Rx" || !readClinicalList(data.testsAdvised).includes(test)) {
-        return NextResponse.json({ error: "This test is not advised on this visit." }, { status: 400 });
-      }
-      const completedTests = new Set(readClinicalList(data.completedTests));
-      if (completed) completedTests.add(test);
-      else completedTests.delete(test);
-      const saved = [...completedTests];
-      await tx.healthRecord.update({
-        where: { id: recordId, member_id: id, is_deleted: false },
-        data: { structuredData: { ...data, completedTests: saved } as Prisma.InputJsonObject },
-      });
-      return NextResponse.json({ success: true, completedTests: saved });
+      const checklist = await saveAdvisedTest(tx, id, recordId, parsed.data);
+      if (!checklist) return NextResponse.json({ error: "This advised test or report is unavailable." }, { status: 404 });
+      return NextResponse.json({ success: true, ...checklist });
     }
     const updated = await tx.healthRecord.updateMany({
       where: { id: recordId, member_id: id, is_deleted: false },

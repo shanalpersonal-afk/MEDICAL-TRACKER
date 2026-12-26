@@ -35,6 +35,7 @@ import {
 } from "@/lib/lab/review";
 import { toast } from "sonner";
 import { TrendsAndAIInsights } from "./trends-and-ai-insights";
+import { AdvisedTestSelector } from "./advised-test-selector";
 import { useAccessibleMembers } from "../family/use-member-access";
 import type { UploadedMedicalFile } from "@/app/api/uploadthing/medical-file";
 import { compressDataUrl, uploadOriginalMedicalFile, validateMedicalFile } from "./upload-original-file";
@@ -156,6 +157,9 @@ function LabInsightsForRequestedMember() {
 }
 
 function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
+  const params = useSearchParams();
+  const [advisedTests, setAdvisedTests] = useState<{ sourceRecordId: string; test: string }[]>([]);
+  const [linkedCount, setLinkedCount] = useState(0);
   const router = useRouter();
   const { locale, t } = useLocale();
   const { members: localMembers } = useMembers();
@@ -329,6 +333,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setDuplicateMode("update");
     setDuplicatePreview(null);
     setSaveSummary(null);
+    setAdvisedTests([]);
+    setLinkedCount(0);
     setInsights(null);
     setReview(null);
     setDiagnosticSections([]);
@@ -554,6 +560,8 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
     setDuplicateMode("update");
     setDuplicatePreview(null);
     setSaveSummary(null);
+    setAdvisedTests([]);
+    setLinkedCount(0);
     setSaving(false);
   };
 
@@ -603,13 +611,14 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
       const response = await fetch("/api/lab-insights/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, diagnosticSections: confirmedDiagnostics, attachment, extractionMeta: extractionMeta ?? undefined, mode: duplicateMode }),
+        body: JSON.stringify({ memberId: selectedMemberId, healthRecordId: recordId, report, diagnosticSections: confirmedDiagnostics, attachment, extractionMeta: extractionMeta ?? undefined, mode: duplicateMode, advisedTests }),
       });
       if (!response.ok) {
         const failure = await response.json().catch(() => null);
         throw new Error(typeof failure?.error === "string" ? failure.error : "Failed to save report. Try again.");
       }
       const savedReport = await response.json();
+      setLinkedCount(savedReport.linkedCount);
 
       // Refresh the owner's local lab cache only after the combined save succeeds.
       let savedVitals: string[] = [];
@@ -1001,6 +1010,19 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                   <p className="text-sm">Save for <strong>{members.find((member) => member.id === selectedMemberId)?.name}</strong></p>
                   <p className="text-xs text-muted-foreground">Each confirmed section will link to the same original file.</p>
 
+                  {canUpload && selectedMemberId && <AdvisedTestSelector
+                    key={selectedMemberId}
+                    memberId={selectedMemberId}
+                    requested={selectedMemberId === requestedMemberId ? {
+                      test: params.get("fulfillTest") ?? "", sourceRecordId: params.get("sourceRecordId") ?? "",
+                    } : undefined}
+                    reportText={[
+                      imageBlob?.name, ...review.markers.map((marker) => marker.canonicalName),
+                      ...diagnosticSections.map((section) => section.reportType),
+                    ].join(" ")}
+                    selected={advisedTests} onChange={setAdvisedTests} locked={reviewLocked}
+                  />}
+
                   {pendingRecord && !saving && (
                     <p className="text-xs text-muted-foreground">Retry to finish saving all reviewed report sections.</p>
                   )}
@@ -1040,6 +1062,10 @@ function LabInsightsForm({ requestedMemberId }: { requestedMemberId: string }) {
                   </div>
                   {saveSummary && <p className="text-sm" role="status">
                     {saveSummary.addedCount} added · {saveSummary.updatedCount} updated · {saveSummary.skippedCount} skipped
+                  </p>}
+                  {linkedCount > 0 && <p className="text-sm">Linked to {linkedCount} advised {linkedCount === 1 ? "test" : "tests"}.</p>}
+                  {linkedCount < advisedTests.length && <p role="status" className="text-sm">
+                    Some tests could not be linked. Check their status in Timeline.
                   </p>}
                   {/* Compare button — only when this member has 2+ saved
                       lab_reports (this one + at least one prior).

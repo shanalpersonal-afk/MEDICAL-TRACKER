@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { RECORD_TYPE_LABELS } from "@/constants/config";
-import { readClinicalList, readStructuredData, recordDate, timelineCategory } from "@/app/api/members/[id]/records/timeline";
+import { readClinicalList, readStructuredData, readTestChecklist, recordDate, timelineCategory } from "@/app/api/members/[id]/records/timeline";
+import { AdvisedTestBadge, type ReportNavigation } from "./advised-test-badge";
 import type { MemberHealthRecord } from "../use-member-access";
 import { SpecialtyBadge } from "./specialty-filters";
 import { db } from "@/lib/db/dexie";
@@ -80,8 +81,10 @@ function VisitMedicines({ medicines }: { medicines: NonNullable<TimelineRecord["
   </details>;
 }
 
-export function MemberRecordCard({ record, canWrite, reload, owned = false, hasLocalRecord = false }: {
+export function MemberRecordCard({ record, canWrite, reload, navigation, highlighted, owned = false, hasLocalRecord = false }: {
   record: TimelineRecord;
+  navigation: ReportNavigation;
+  highlighted: boolean;
   canWrite: boolean;
   reload: () => void;
   owned?: boolean;
@@ -105,6 +108,7 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
   const impression = typeof data.impression === "string" ? data.impression : diagnostic?.impression;
   const findings = readClinicalList(data.keyFindings ?? diagnostic?.keyFindings);
   const tests = readClinicalList(data.testsAdvised);
+  const { completedTests, linkedTests } = readTestChecklist(data);
   const instructions = readClinicalList(data.instructions);
   const panels = readClinicalList(data.panelNames);
   const hasLabSummary = category === "Labs" && typeof data.markerCount === "number";
@@ -140,7 +144,7 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
     }
   }
 
-  return <article id={`record-${record.id}`} className="space-y-3 rounded-2xl border bg-card p-4 break-words">
+  return <article id={`record-${record.id}`} className={`space-y-3 rounded-2xl border bg-card p-4 break-words ${highlighted ? "ring-2 ring-primary" : ""}`}>
     <div className="flex flex-wrap items-center gap-2">
       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${badgeColors[category]}`}>{recordType}</span>
       <SpecialtyBadge specialty={record.specialty} />
@@ -156,7 +160,10 @@ export function MemberRecordCard({ record, canWrite, reload, owned = false, hasL
     {category === "Visits & Rx" && <>
       {tests.length > 0 && <div className="space-y-1">
         <h4 className="text-sm font-semibold">Tests Advised</h4>
-        <ClinicalChips labels={tests} />
+        <div className="flex flex-wrap gap-1.5">
+          {tests.map((name) => <AdvisedTestBadge key={name} name={name} completed={completedTests.includes(name)}
+            link={linkedTests[name]} navigation={navigation} />)}
+        </div>
       </div>}
       {instructions.length > 0 && <div className="text-sm">
         <h4 className="font-semibold">Instructions</h4>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { extractionMetaSchema } from "../extraction-meta";
+import { linkUploadedReportTests } from "@/app/api/members/[id]/records/advised-test-links";
 import { prisma } from "@/lib/db/prisma";
 import { getUserFromRequest } from "@/lib/supabase/auth-cache";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
@@ -18,6 +19,10 @@ import {
 
 const saveCombinedReportSchema = z.object({
   memberId: z.string().min(1),
+  advisedTests: z.array(z.object({
+    sourceRecordId: z.string().min(1),
+    test: z.string().trim().min(1),
+  })).default([]),
   healthRecordId: z.string().min(1),
   report: reviewedLabReportSchema.optional(),
   diagnosticSections: z.array(z.object({
@@ -43,7 +48,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Check the reviewed dates, biomarker values and diagnostic findings." }, { status: 400 });
     }
 
-    const { memberId, healthRecordId, report, diagnosticSections, attachment, mode, extractionMeta } = parsed.data;
+    const { memberId, healthRecordId, report, diagnosticSections, attachment, mode, extractionMeta, advisedTests } = parsed.data;
     const result = await prisma.$transaction(async (tx) => {
       if (!canWriteMember(await getMemberAccessRole(authUser.userId, authUser.email, memberId, tx))) {
         return { status: 403 as const, error: "Forbidden" };
@@ -88,7 +93,8 @@ export async function POST(request: NextRequest) {
       let originalAttached = false;
       // A stable attachment-only record also makes repeated save requests safe.
       if (attachmentOnlyRecord) {
-        return { status: 200 as const, count, previouslySaved, recordIds: [attachmentOnlyRecord.id], labRecord, summary: { ...summary, skippedCount: (report?.markers.length ?? 0) + diagnosticSections.length }, addedCanonicalNames, replacedFileKeys };
+        const linkedCount = await linkUploadedReportTests(tx, memberId, [attachmentOnlyRecord.id], advisedTests, fileFields?.fileKey);
+        return { status: 200 as const, count, previouslySaved, recordIds: [attachmentOnlyRecord.id], labRecord, summary: { ...summary, skippedCount: (report?.markers.length ?? 0) + diagnosticSections.length }, addedCanonicalNames, replacedFileKeys, linkedCount };
       }
       if (report) {
         const markers = uniqueReviewedBiomarkers(report);
@@ -193,7 +199,8 @@ export async function POST(request: NextRequest) {
         });
         savedRecordIds.unshift(original.id);
       }
-      return { status: 200 as const, count, previouslySaved, recordIds: savedRecordIds, labRecord, summary, addedCanonicalNames, replacedFileKeys };
+      const linkedCount = await linkUploadedReportTests(tx, memberId, savedRecordIds, advisedTests, fileFields?.fileKey);
+      return { status: 200 as const, count, previouslySaved, recordIds: savedRecordIds, labRecord, summary, addedCanonicalNames, replacedFileKeys, linkedCount };
     }, { isolationLevel: "Serializable", timeout: 30_000 });
 
     if (result.status !== 200) {
@@ -203,7 +210,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       healthRecordId: result.recordIds[0] ?? healthRecordId,
       count: result.count, previouslySaved: result.previouslySaved, recordIds: result.recordIds, labRecord: result.labRecord,
-      ...result.summary, addedCanonicalNames: result.addedCanonicalNames,
+      ...result.summary, addedCanonicalNames: result.addedCanonicalNames, linkedCount: result.linkedCount,
     });
   } catch (error) {
     console.error("Combined report save failed:", error instanceof Error ? error.message : String(error));

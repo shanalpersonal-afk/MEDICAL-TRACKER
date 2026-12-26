@@ -1,10 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getMemberAccessRole } from "@/lib/auth/member-access";
+import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { scanTypes, visitTypes } from "./timeline";
+import { readClinicalList, readStructuredData, readTestChecklist, recordDate, scanTypes, timelineCategory, visitTypes } from "./timeline";
 
 const pageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
@@ -13,6 +13,8 @@ const pageSchema = z.object({
   type: z.enum(["All", "Visits & Rx", "Labs", "Scans"]).default("All"),
   specialty: z.string().optional(),
   diagnosis: z.string().optional(),
+  pendingTests: z.literal("1").optional(),
+  recordId: z.string().min(1).optional(),
 });
 
 const medicineFields = {
@@ -31,6 +33,25 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const role = await getMemberAccessRole(user.id, user.email, id, tx);
     if (!role) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
+    // Review needs the full pending list, including visits beyond the first timeline page.
+    if (parsed.data.pendingTests) {
+      if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      const visits = await tx.healthRecord.findMany({
+        where: { member_id: id, is_deleted: false, type: { in: visitTypes } },
+        select: { id: true, type: true, tags: true, structuredData: true, visit_date: true, created_at: true },
+        orderBy: { created_at: "desc" },
+      });
+      const pendingTests = visits.flatMap((visit) => {
+        if (timelineCategory(visit) !== "Visits & Rx") return [];
+        const { completedTests } = readTestChecklist(visit.structuredData);
+        const visitDate = recordDate({ visit_date: visit.visit_date, created_at: visit.created_at.toISOString() });
+        return readClinicalList(readStructuredData(visit.structuredData).testsAdvised)
+          .filter((test) => !completedTests.includes(test))
+          .map((test) => ({ sourceRecordId: visit.id, test, visitDate }));
+      });
+      return NextResponse.json({ pendingTests }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     // Sort by the clinical date, falling back to creation for undated records.
     // Page IDs first so only the visible records load notes, files and medicines.
     const scans = Prisma.sql`(r.type IN (${Prisma.join(scanTypes)}) OR 'diagnostic_report' = ANY(r.tags)
@@ -40,6 +61,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       Prisma.sql`r.is_deleted = false`,
     ];
     if (type === "Labs") filters.push(Prisma.sql`r.type = 'lab_report'`);
+    if (parsed.data.recordId) filters.push(Prisma.sql`r.id = ${parsed.data.recordId}`);
     if (type === "Scans") filters.push(Prisma.sql`r.type <> 'lab_report' AND ${scans}`);
     if (type === "Visits & Rx") filters.push(Prisma.sql`r.type IN (${Prisma.join(visitTypes)}) AND NOT COALESCE(${scans}, false)`);
     if (specialty) filters.push(Prisma.sql`trim(r.specialty) = ${specialty}`);

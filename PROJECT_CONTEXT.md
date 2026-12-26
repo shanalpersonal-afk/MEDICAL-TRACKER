@@ -1,5 +1,37 @@
 # Project Context
 
+## Tests Advised report links (version 0.1.0)
+
+Owners and Editors can use **Link Existing** to choose a saved report or **+ Upload Result** to start a new upload with the visit and test preselected. Review offers **Marks Advised Test Complete** chips for pending tests across visits. The save transaction links selected tests to the saved report sections. The Completed checklist and OPD visit chips open the original file through the authorized viewer or highlight the report in Timeline. Deleted reports leave a plain Completed label.
+
+Visits store `structuredData.linkedTests` by test name with `linkedRecordId`, `linkedRecordTitle` and `linkedRecordDate` alongside the existing `completedTests` array. Unchecking a test clears its link. Viewers can open reports and have read-only access.
+
+| File | Changes |
+| --- | --- |
+| `src/app/api/members/[id]/records/[recordId]/route.ts` | PATCH accepts `linkedRecordId` for linking and null for unlinking. The existing completion toggle remains supported. |
+| `src/app/api/members/[id]/records/route.ts` | GET supports `pendingTests=1` for upload review and `recordId` for focused Timeline navigation. |
+| `src/app/api/members/[id]/records/advised-test-links.ts` | `saveAdvisedTest`, `updateVisitTests` and `linkUploadedReportTests` validate membership, lock visits and merge links with existing checklist state. |
+| `src/app/api/members/[id]/records/timeline.ts` | `readTestChecklist`, `isLinkableReport`, `advisedTestMatchScore` and `reportMatchScore` handle legacy visits, eligible reports and keyword matching. |
+| `src/app/(app)/family/[memberId]/member-timeline.tsx` | `TestsAdvisedChecklist`, `saveTestCompletion`, `ExistingReportPicker` and `showReport` handle linking, upload parameters and navigation. |
+| `src/app/(app)/family/[memberId]/advised-test-badge.tsx`, `src/app/(app)/family/[memberId]/member-record-card.tsx` | `AdvisedTestBadge` provides the shared report link for the checklist and `MemberRecordCard`. |
+| `src/app/(app)/lab-insights/advised-test-selector.tsx`, `src/app/(app)/lab-insights/page.tsx` | `AdvisedTestSelector` and `saveReviewedReport` handle preselection, manual choices and link confirmation. |
+| `src/app/api/lab-insights/save/route.ts` | POST links selected tests using actual saved IDs within the combined save transaction and returns the linked count. |
+
+**Status.** Version 0.1.0. `npm run typecheck` passed on the first attempt. Mocked checks passed for role restrictions, cross-member and deleted targets, manual completion, unlinking, combined uploads and retries. Ready to build and deploy. Live browser and Neon checks remain pending.
+
+**Next steps.** Run `npm run build`, push to GitHub for Vercel deployment and test linking Sparsh OPD tests with existing and newly uploaded reports. Check report viewing, unlinking, deletion and Viewer access.
+
+## Timeline diagnosis filters (version 0.1.0)
+
+Diagnosis pills now show short condition tags with a month, a count for repeat occurrences and a date range across months. Different grades of fatty liver share one pill. Selecting a tag matches records by diagnosis or impression, including older pages and unsynced entries. Normal findings, baseline wander and raw lab-value dumps are excluded. The row stays hidden when no tags remain.
+
+- `src/app/(app)/family/[memberId]/member-timeline.tsx` adds `extractCleanDiagnosisTags`, `buildDiagnosisFilters` and `formatDiagnosisMarker`. `MemberTimeline` filters by matching record IDs and `FilterPills` displays the time markers.
+- `src/app/api/lab-insights/route.ts` and `src/app/api/lab-insights/diagnostic/route.ts` update the Gemini prompts to request a 1–3 word condition name in `diagnosis` or null for normal findings and routine labs. The full sentence stays in `impression`. Saved scan headlines still use the existing impression-based logic.
+
+**Status.** Version 0.1.0. `npm run typecheck` passed on the first attempt. Local helper checks passed for exclusions, canonical names, deduplication, fallback length and all three time formats. Ready for Prompt 2 or build.
+
+**Next steps.** Run Prompt 2 for Tests Advised linking, then build and deploy.
+
 ## Daily medicine order and timing badges (version 0.1.0)
 
 Active long-term medicines now sort by the earliest daily dose, from empty stomach or before breakfast through bedtime. Blank timing falls back to frequency. Medicines with the same rank sort alphabetically by name, with unspecified schedules last.
