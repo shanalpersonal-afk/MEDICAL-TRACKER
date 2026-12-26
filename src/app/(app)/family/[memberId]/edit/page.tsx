@@ -7,7 +7,7 @@ import { AppHeader } from "@/components/layout/app-header";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { RELATION_LABELS } from "@/constants/config";
 import { useMember, useMembers } from "@/hooks/use-members";
-import { memberSchema } from "@/lib/utils/validators";
+import { memberSchema, normalizeDateToYyyyMmDd } from "@/lib/utils/validators";
 import { readMedicalBaseline } from "@/app/api/members/medical-baseline";
 import { useAccessibleMember, type AccessibleMember } from "../../use-member-access";
 import { useBaselineEditor } from "../medical-baseline";
@@ -83,7 +83,11 @@ function EditProfile({ member }: { member: AccessibleMember }) {
       const response = await fetch(`/api/members/${encodeURIComponent(member.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...profile.data, baseline: changes }),
+        body: JSON.stringify({
+          ...profile.data,
+          date_of_birth: normalizeDateToYyyyMmDd(profile.data.date_of_birth ?? ""),
+          baseline: changes,
+        }),
       });
       if (!response.ok) throw new Error("Couldn't update profile.");
       // Use the saved lists so an unchanged field cannot restore an older local value.
@@ -125,7 +129,12 @@ function EditProfile({ member }: { member: AccessibleMember }) {
         )}
         <label className="block space-y-1 text-sm font-semibold">
           Date of birth
-          <input className={control} type="date" name="date_of_birth" defaultValue={member.date_of_birth?.slice(0, 10)} />
+          <input
+            className={control}
+            type="date"
+            name="date_of_birth"
+            defaultValue={normalizeDateToYyyyMmDd(member.date_of_birth ?? "")}
+          />
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="space-y-1 text-sm font-semibold">

@@ -1,5 +1,16 @@
 # Project Context
 
+## Edit Member date validation (version 0.1.0)
+
+Fixed the YYYY-MM-DD date format validation error when saving Edit Member. The form normalizes birth dates on load and before PATCH. The member validator accepts YYYY-MM-DD, DD/MM/YYYY and ISO timestamps, preserves the written calendar day and checks it in UTC. Birth dates remain optional.
+
+- `src/app/(app)/family/[memberId]/edit/page.tsx` uses the shared helper for the date input and PATCH payload.
+- `src/lib/utils/validators.ts` defines `normalizeDateToYyyyMmDd` and updates `memberSchema` and `dateStringSchema`. The member PATCH route already uses `memberSchema`.
+
+**Status.** Version 0.1.0. Typecheck passing, ready to build and deploy. Date checks passed in Kolkata, Los Angeles and UTC.
+
+**Next steps.** Run `npm run build`, push to GitHub for Vercel deployment and test saving Edit Vijay with the original date and a calendar-selected date. Reopen the profile to verify the date and custom Conditions, Allergies and Surgeries.
+
 ## Collapsible Records Timeline Months (version 0.1.0)
 
 Made individual month groups collapsible in `member-timeline.tsx`. The newest month opens by default, month headers show a chevron and record count, and active search or filters expand matching groups. Month open and closed choices are tracked for the current timeline view.

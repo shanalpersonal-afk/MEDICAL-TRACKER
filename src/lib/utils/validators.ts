@@ -29,7 +29,7 @@ export const dateStringSchema = z
     (v) => {
       if (!v) return true; // allow empty
       if (!ISO_DATE_RE.test(v)) return false;
-      const d = new Date(v + "T00:00:00");
+      const d = new Date(v + "T00:00:00Z");
       return !isNaN(d.getTime()) && d.toISOString().startsWith(v);
     },
     "Date must be a valid YYYY-MM-DD"
@@ -55,6 +55,18 @@ export const txnIdSchema = z.string().min(1, "Transaction ID required").max(256)
 // Form schemas
 // ============================================================
 
+const isoTimestamp = z.string().datetime({ offset: true, local: true });
+
+export function normalizeDateToYyyyMmDd(value: string): string {
+  const date = value.trim();
+  // DD/MM/YYYY puts the day first, so rearrange it before checking the calendar.
+  const parts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(date);
+  if (parts) return `${parts[3]}-${parts[2]}-${parts[1]}`;
+
+  // Keep the date written in the ISO timestamp, even if its offset crosses midnight.
+  return isoTimestamp.safeParse(date).success ? date.slice(0, 10) : date;
+}
+
 // Family member — minimal: only name + relation required
 export const memberSchema = z.object({
   name: z.string().min(1, "Name is required").max(100),
@@ -76,7 +88,7 @@ export const memberSchema = z.object({
     "uncle",
     "aunt",
   ]),
-  date_of_birth: dateStringSchema.optional().or(z.literal("")),
+  date_of_birth: z.string().transform(normalizeDateToYyyyMmDd).pipe(dateStringSchema).optional(),
   blood_group: z
     .enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"])
     .optional()
