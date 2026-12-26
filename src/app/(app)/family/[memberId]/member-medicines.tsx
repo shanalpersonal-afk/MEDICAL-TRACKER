@@ -24,6 +24,38 @@ type SavedMedicine = ReviewedPrescriptionMedicine & {
 };
 type PrescriptionReview = ReviewedPrescription & { id: string; source: "prescription" | "manual"; manualFileEntry: boolean };
 
+// Check the earliest dose first, from before breakfast through bedtime.
+const earlyMorning = /\b(?:empty[\s_-]+stomach|before[\s_-]+breakfast|bbf)\b/i;
+const morning = /\b(?:morning\b|breakfast\b|1\s*-\s*[01]\s*-)/i;
+const afternoon = /\b(?:afternoon\b|lunch\b|[01]\s*-\s*1\s*-)/i;
+const evening = /\bevening\b/i;
+const night = /\b(?:night|dinner|bedtime|hs|[01]\s*-\s*[01]\s*-\s*1)\b/i;
+
+function getMedicineDailySortRank(medicine: SavedMedicine) {
+  const schedule = (medicine.timing?.trim() || medicine.frequency).replaceAll("_", " ");
+  if (earlyMorning.test(schedule)) return 1;
+  if (morning.test(schedule)) return 2;
+  if (afternoon.test(schedule)) return 3;
+  if (evening.test(schedule)) return 4;
+  if (night.test(schedule)) return 5;
+  return 6;
+}
+
+function getTimingBadgeStyle(timing: string) {
+  // Use teal for multiple doses and a single color for each part of the day.
+  const isMorning = earlyMorning.test(timing) || morning.test(timing);
+  const isAfternoon = afternoon.test(timing);
+  const isEvening = evening.test(timing);
+  const isNight = night.test(timing);
+  const doseTimes = [isMorning, isAfternoon, isEvening, isNight].filter(Boolean);
+  if (doseTimes.length > 1) return "bg-teal-50 text-teal-800 border-teal-200";
+  if (isMorning) return "bg-amber-50 text-amber-800 border-amber-200";
+  if (isAfternoon) return "bg-sky-50 text-sky-800 border-sky-200";
+  if (isEvening) return "bg-orange-50 text-orange-800 border-orange-200";
+  if (isNight) return "bg-indigo-50 text-indigo-800 border-indigo-200";
+  return "bg-slate-100 text-slate-700 border-slate-200";
+}
+
 const emptyMedicine = (): ReviewedPrescriptionMedicine => ({
   name: "", dosage: "", frequency: "", timing: "", durationText: "", courseType: "long_term",
 });
@@ -348,7 +380,10 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
 
   // Ongoing treatment stays visible; short courses and stopped medicines are grouped below.
   const { pills, filteredItems } = useSpecialtyFilter(medicines);
-  const ongoing = filteredItems.filter((medicine) => medicine.courseType === "long_term" && medicine.isActive);
+  const ongoing = filteredItems
+    .filter((medicine) => medicine.courseType === "long_term" && medicine.isActive)
+    .sort((a, b) => getMedicineDailySortRank(a) - getMedicineDailySortRank(b)
+      || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   const stopped = filteredItems.filter((medicine) => medicine.courseType === "long_term" && !medicine.isActive);
   const visits = new Map<string, SavedMedicine[]>();
   for (const medicine of filteredItems.filter((item) => item.courseType === "short_term")) {
@@ -369,7 +404,7 @@ export function MemberMedicines({ memberId, canWrite, onSaved }: { memberId: str
             {medicine.courseType === "long_term" && <SpecialtyBadge specialty={medicine.specialty} />}
           </div>
           <p className="text-sm text-muted-foreground break-words">{[medicine.dosage, medicine.frequency.replaceAll("_", " "), medicine.durationText].filter(Boolean).join(" · ") || "Schedule unspecified"}</p>
-          {medicine.timing?.trim() && <span className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-teal-500/10 px-2.5 py-1 text-xs font-medium text-teal-800 dark:text-teal-200">
+          {medicine.timing?.trim() && <span className={`mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${getTimingBadgeStyle(medicine.timing)}`}>
             <Clock3 className="h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{medicine.timing}</span>
           </span>}

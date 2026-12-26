@@ -1,5 +1,15 @@
 # Project Context
 
+## Daily medicine order and timing badges (version 0.1.0)
+
+Active long-term medicines now sort by the earliest daily dose, from empty stomach or before breakfast through bedtime. Blank timing falls back to frequency. Medicines with the same rank sort alphabetically by name, with unspecified schedules last.
+
+In `src/app/(app)/family/[memberId]/member-medicines.tsx`, `getMedicineDailySortRank` handles the daily order and `getTimingBadgeStyle` assigns amber for morning, sky blue for afternoon, orange for evening, indigo for night, teal for multiple times and slate for other instructions. `MemberMedicines` sorts the active long-term list and `medicineRow` applies the badge colors across all medicine cards.
+
+**Status.** Version 0.1.0. `npm run typecheck` passed on the first attempt. Local checks passed for sorting, alphabetical ties, frequency fallback and badge colors. Ready to build and deploy.
+
+**Next steps.** Run `npm run build`, push to GitHub for Vercel deployment and verify the order, badge contrast and wrapping on mobile. The earlier medicine timing schema update still requires `npx prisma db push` if it has yet to be applied to Neon.
+
 ## Medicine timing and editing (version 0.1.0)
 
 Prescription review now lets users correct Gemini's timing for each medicine. The shared Add Medicine and Edit Medicine modal supports custom times and quick-tap chips for Morning, Afternoon, Evening, Bedtime, Empty Stomach, Before Food and After Food. Time selections combine with an ampersand. A single food instruction can follow, as in `Morning & Night • After Food`. Medicine cards show a timing pill when populated. Owners and Editors can edit medicines. Viewers have read-only access.
