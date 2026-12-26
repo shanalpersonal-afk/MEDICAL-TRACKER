@@ -20,6 +20,7 @@ import { RELATION_LABELS } from "@/constants/config";
 import { toast } from "sonner";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
+import { HealthEvolution } from "./health-evolution";
 import { useAccessibleMember, type MemberHealthRecord } from "../use-member-access";
 import { MemberTimeline } from "./member-timeline";
 import { ShareProfileDialog } from "./share-profile-dialog";
@@ -173,7 +174,8 @@ function OwnedMemberDetail({ memberId, serverData, reload }: { memberId: string;
         <div hidden={activeTab !== "insights"}>
           <MedicalBaselineStrip memberId={memberId} baseline={baseline}
             canWrite={serverData.member.accessRole === "OWNER"} reload={reload} />
-          <MemberBiomarkerInsights key={JSON.stringify(baseline)} memberId={memberId} />
+          <MemberBiomarkerInsights key={JSON.stringify(baseline)} memberId={memberId}
+            renderEvolution={(buckets) => <HealthEvolution memberId={memberId} buckets={buckets} records={serverData.records} />} />
         </div>
         <section hidden={activeTab !== "records"} className="space-y-4">
           <MemberTimeline memberId={memberId} records={records} canWrite={serverData.member.accessRole === "OWNER"}

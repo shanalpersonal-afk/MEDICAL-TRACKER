@@ -1,6 +1,6 @@
 import type { BiomarkerReading } from "@prisma/client";
 import { z } from "zod";
-import { normalizeMarkerName } from "./normalize";
+import { normalizeBiomarkerName, normalizeMarkerName } from "./normalize";
 
 export const trendSummarySchema = z.object({
   improved: z.array(z.string().trim().min(1)),
@@ -217,6 +217,95 @@ export interface ClassifiedBiomarker {
   deltaPercent: number | null;
 }
 
+// Core trackers include normal results from every priority bucket.
+const coreTrackerDefinitions = [
+  { title: "Diabetes Control", names: ["HbA1c", "Fasting Glucose", "Average Blood Glucose"] },
+  { title: "Lipid Profile", names: ["Total Cholesterol", "LDL Cholesterol", "HDL Cholesterol", "Triglycerides"] },
+  { title: "Thyroid", names: ["TSH"] },
+  { title: "Liver & Kidney", names: ["ALT", "Creatinine"] },
+];
+
+export function groupCoreHealthTrackers(buckets: Record<BiomarkerPriority, ClassifiedBiomarker[]>) {
+  const markers = new Map(Object.values(buckets).flat().map((marker) => [marker.name, marker]));
+  return coreTrackerDefinitions.map(({ title, names }) => ({
+    title,
+    markers: names.flatMap((name) => {
+      const marker = markers.get(name);
+      return marker ? [marker] : [];
+    }),
+  })).filter((tracker) => tracker.markers.length > 0);
+}
+
+export interface DiagnosticRecord {
+  id: string;
+  type: string;
+  title: string;
+  visit_date?: string | null;
+  created_at: string;
+  tags?: string[];
+  structuredData?: unknown;
+  notes?: string | null;
+  diagnosis?: string | null;
+  fileUrl?: string | null;
+  is_deleted?: boolean;
+}
+
+const diagnosticModalities = [
+  ["Ultrasound / USG", /\b(?:usg|ultrasound|ultrasonography|sonography|sonogram)\b/i],
+  ["ECG", /\b(?:ecg|ekg|electrocardiogram|electrocardiography)\b/i],
+  ["Echocardiogram", /\b(?:echo|echocardiogram|echocardiography|tte)\b/i],
+  ["X-Ray", /\b(?:x ?ray|radiograph|cxr)\b/i],
+  ["Spirometry", /\b(?:spirometry|spirometric|pft|pulmonary function)\b/i],
+  ["CT/MRI", /\b(?:ct|mri|m r i|computed tomography|magnetic resonance)\b/i],
+  ["Eye Checkup", /\b(?:eye(?: check ?up| exam| test| screening)?|ophthalmic|ophthalmology|fundus|retinal screening)\b/i],
+] as const;
+
+function diagnosticDetails(record: DiagnosticRecord) {
+  if (record.structuredData && typeof record.structuredData === "object") {
+    return record.structuredData as Record<string, unknown>;
+  }
+  // Earlier diagnostic uploads stored the report details in JSON notes.
+  if (record.notes?.trim().startsWith("{")) {
+    try {
+      return JSON.parse(record.notes) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+// Group diagnostic reports by modality and show repeat scans before single reports.
+export function groupDiagnosticScanEvolution(records: readonly DiagnosticRecord[]) {
+  const groups = new Map<string, { id: string; date: string; impression: string; hasFile: boolean }[]>();
+  for (const record of records) {
+    if (record.is_deleted || /^(?:lab_report|prescription|doctor_visit|visit|opd|outpatient_consultation)$/i.test(record.type)) continue;
+    const details = diagnosticDetails(record);
+    const reportType = typeof details.reportType === "string" ? details.reportType.trim() : "";
+    const diagnostic = reportType || record.tags?.includes("diagnostic_report")
+      || /^(?:scan|diagnostic_report|diagnostic)$/i.test(record.type);
+    const labels = [reportType, record.type, record.title];
+    const modality = labels.map((label) => diagnosticModalities.find(([, pattern]) =>
+      pattern.test(label.replace(/[-_./]+/g, " ")))?.[0]).find(Boolean);
+    if (!modality && !diagnostic) continue;
+    const name = modality ?? (reportType || "Other diagnostic report");
+    const visitDate = record.visit_date?.slice(0, 10);
+    const date = visitDate && Number.isFinite(Date.parse(visitDate)) ? visitDate : record.created_at.slice(0, 10);
+    if (!Number.isFinite(Date.parse(date))) continue;
+    const impression = typeof details.impression === "string" ? details.impression.trim() : "";
+    const reports = groups.get(name) ?? [];
+    reports.push({
+      id: record.id, date, hasFile: Boolean(record.fileUrl),
+      impression: impression || record.diagnosis?.trim() || "No impression recorded",
+    });
+    groups.set(name, reports);
+  }
+  return [...groups].map(([modality, reports]) => ({
+    modality,
+    reports: reports.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),
+  })).sort((a, b) => b.reports.length - a.reports.length || a.modality.localeCompare(b.modality));
+}
+
 export function groupBiomarkersByClinicalPanel(markers: ClassifiedBiomarker[]) {
   return BIOMARKER_CLINICAL_PANELS.map(({ name, shortName }) => ({
     name,
@@ -255,8 +344,18 @@ export function classifyMemberBiomarkers(groups: MemberTrendData["groups"]): Rec
     needsAttention: [], degraded: [], improved: [], stable: [],
   };
 
-  for (const [name, history] of Object.entries(groups).sort(([a], [b]) => a.localeCompare(b))) {
-    const readings = [...history].sort((a, b) => a.reportDate.localeCompare(b.reportDate)
+  // Older reports can arrive in separate groups for the same test. Merge them
+  // before choosing the latest and previous dates, even before the database update.
+  const histories = new Map<string, SavedBiomarkerReading[]>();
+  for (const [label, history] of Object.entries(groups)) {
+    const name = normalizeBiomarkerName(label);
+    const readings = histories.get(name) ?? [];
+    for (const reading of history) readings.push(reading);
+    histories.set(name, readings);
+  }
+
+  for (const [name, readings] of [...histories].sort(([a], [b]) => a.localeCompare(b))) {
+    readings.sort((a, b) => a.reportDate.localeCompare(b.reportDate)
       || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     const latest = readings.at(-1);
     if (!latest) continue;

@@ -6,6 +6,7 @@ import { Plus, UserRoundPen } from "lucide-react";
 import { AppHeader } from "@/components/layout/app-header";
 import { MemberAvatar } from "@/components/family/member-avatar";
 import { MemberBiomarkerInsights } from "../../lab-insights/trends-and-ai-insights";
+import { HealthEvolution } from "./health-evolution";
 import type { AccessibleMember, MemberHealthRecord } from "../use-member-access";
 import { MemberTimeline } from "./member-timeline";
 import { HomeVitalsCard, LogVitalDialog, useHomeVitals } from "./home-vitals";
@@ -56,7 +57,8 @@ export function SharedMemberProfile({ member, records, reload }: { member: Acces
         <div hidden={activeTab !== "vitals"} className="space-y-3">{canWrite && <div className="w-fit rounded-xl bg-foreground"><LogVitalDialog memberName={member.name} saveVital={homeVitals.saveVital} /></div>}<HomeVitalsCard data={homeVitals} canWrite={canWrite} /></div>
         <div hidden={activeTab !== "insights"}>
           <MedicalBaselineStrip memberId={member.id} baseline={baseline} canWrite={canWrite} reload={reload} />
-          <MemberBiomarkerInsights key={`${member.accessRole}-${JSON.stringify(baseline)}`} memberId={member.id} />
+          <MemberBiomarkerInsights key={`${member.accessRole}-${JSON.stringify(baseline)}`} memberId={member.id}
+            renderEvolution={(buckets) => <HealthEvolution memberId={member.id} buckets={buckets} records={records} />} />
         </div>
 
         <section hidden={activeTab !== "records"} className="space-y-3">

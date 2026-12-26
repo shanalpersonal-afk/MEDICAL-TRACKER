@@ -70,6 +70,18 @@ function BiomarkerTrendChart({ readings }: { readings: SavedBiomarkerReading[] }
     ? [points[0].timestamp - 86400000, points[0].timestamp + 86400000]
     : ["dataMin", "dataMax"];
 
+  // Leave room around both dashed limits and readings. A flat series needs
+  // a small range of its own to keep the line centered, even at zero.
+  let minimum = reference?.refLow ?? reference?.value ?? 0;
+  let maximum = reference?.refHigh ?? reference?.value ?? 0;
+  for (const point of points) {
+    if (point.value === null) continue;
+    minimum = Math.min(minimum, point.value);
+    maximum = Math.max(maximum, point.value);
+  }
+  const padding = 0.12 * (maximum - minimum || Math.abs(minimum) || 1);
+  const valueDomain: [number, number] = [minimum - padding, maximum + padding];
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3">
@@ -101,7 +113,7 @@ function BiomarkerTrendChart({ readings }: { readings: SavedBiomarkerReading[] }
               <LineChart data={points} margin={{ top: 16, right: 20, bottom: 6, left: 0 }}>
                 <CartesianGrid stroke="currentColor" strokeOpacity={0.12} vertical={false} />
                 <XAxis dataKey="timestamp" type="number" scale="time" domain={dateDomain} tickFormatter={(date) => reportDateFormatter.format(date)} tick={{ fontSize: 10, fill: "currentColor" }} minTickGap={24} />
-                <YAxis domain={["auto", "auto"]} tick={{ fontSize: 10, fill: "currentColor" }} width={48} />
+                <YAxis domain={valueDomain} tick={{ fontSize: 10, fill: "currentColor" }} width={48} />
                 <Tooltip content={<BiomarkerChartTooltip />} />
                 {reference.refLow !== null && <ReferenceLine y={reference.refLow} stroke="#d97706" strokeDasharray="4 4" ifOverflow="extendDomain" />}
                 {reference.refHigh !== null && <ReferenceLine y={reference.refHigh} stroke="#d97706" strokeDasharray="4 4" ifOverflow="extendDomain" />}
@@ -142,7 +154,10 @@ type MemberClinicalTrendData = MemberTrendData & {
   hasClinicalData: boolean;
 };
 
-export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
+export function MemberBiomarkerInsights({ memberId, renderEvolution }: {
+  memberId: string;
+  renderEvolution?: (buckets: ReturnType<typeof classifyMemberBiomarkers>) => React.ReactNode;
+}) {
   const [data, setData] = useState<MemberClinicalTrendData | null>(null);
   const [error, setError] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -207,6 +222,7 @@ export function MemberBiomarkerInsights({ memberId }: { memberId: string }) {
     <section className="min-w-0 space-y-5" aria-label="Member clinical insights">
       {/* The clinical summary is available even when there are no lab biomarkers. */}
       {(data.hasClinicalData || data.insight) && <ClinicalSummaryCard data={data} canAnalyze={data.accessRole !== "VIEWER" && data.hasClinicalData} isAnalyzing={isAnalyzing} onAnalyze={analyzeMemberTrends} />}
+      {renderEvolution?.(buckets)}
       {error && <p role="alert" className="text-sm text-destructive">{error} <button className="underline" onClick={reloadMemberTrends}>Reload trends</button></p>}
       {data.readingCount > 0 ? <BiomarkerPanelOverview buckets={buckets} /> : (
         <section className="rounded-2xl border border-dashed border-border bg-card p-5 text-center space-y-3">

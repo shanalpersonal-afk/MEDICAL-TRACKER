@@ -1,5 +1,41 @@
 # Project Context
 
+## Member Insights health evolution (version 0.1.0)
+
+Owned and shared profiles now show Core Health Trackers and Scan & Diagnostic Evolution between the AI Clinical Summary and the existing biomarker priorities. Diabetes Control, Lipid Profile, Thyroid and Liver & Kidney cards include normal readings, flags and changes across comparable dates. Expanded charts show multiple markers with legend toggles and separate scales for different units. Scan timelines show repeat modalities first, with chronological impressions and a View File link for each available original.
+
+- `src/lib/lab/trends.ts` adds `groupCoreHealthTrackers`, `groupDiagnosticScanEvolution` and `diagnosticDetails`.
+- `src/app/(app)/family/[memberId]/health-evolution.tsx` adds `HealthEvolution`, `CoreTrackerCard`, `TrackerReading`, `buildTrackerSeries`, `TrackerChart` and `ScanEvolution`.
+- `src/app/(app)/family/[memberId]/page.tsx` and `shared-member-profile.tsx` pass authorized records to the new view. `src/app/(app)/lab-insights/trends-and-ai-insights.tsx` adds the optional `renderEvolution` callback to `MemberBiomarkerInsights` to reuse the existing trend data. AI analysis remains on demand.
+
+**Status.** Version 0.1.0. Typecheck passing, ready to build and deploy. Synthetic checks covered normal results, mixed units, chronological scans, repeat ordering, exclusions and empty histories. Live browser checks remain pending.
+
+**Next steps.** Run the alias script once, then run the production build and push to GitHub for Vercel deployment.
+
+```sh
+npx --yes tsx --env-file=.env scripts/normalize-biomarker-aliases.ts
+npm run build
+```
+
+Verify that historical HbA1c readings share a chart, that glucose uses its own scale and that USG impressions appear oldest first. Open the original files on owned and shared profiles.
+
+## Biomarker aliases and trend charts (version 0.1.0)
+
+The read-only Neon audit selected distinct `BiomarkerReading.canonicalName` strings. Trend charts now combine historical aliases before selecting the latest and previous report dates. The shared chart adds 12% padding around the plotted values and reference limits so dashed lines clear the axis and flat series stay centered.
+
+- `src/lib/lab/normalize.ts` updates `MARKER_ALIASES`, `CANONICAL_NAMES` and `stripBiomarkerNameNoise` for the 14 core markers.
+- `src/lib/lab/trends.ts` merges trimmed, case-insensitive aliases in `classifyMemberBiomarkers`.
+- `src/app/(app)/lab-insights/trends-and-ai-insights.tsx` applies the padded Y-axis domain in `BiomarkerTrendChart`.
+- `scripts/normalize-biomarker-aliases.ts` renames existing readings in one SQL update using `normalizeBiomarkerName`. It preserves each row, including same-member, same-day readings. Rerunning it skips already normalized names.
+
+**Status.** Version 0.1.0. Typecheck passing. Ready to run the alias script and Prompt 2. Local checks covered alias matching, grouping, chart bounds and a simulated repeat merge. The live merge is pending.
+
+**Next steps.** Run the alias script once from the project root, then run Prompt 2 for Core Trackers & Scan Evolution.
+
+```sh
+npx --yes tsx --env-file=.env scripts/normalize-biomarker-aliases.ts
+```
+
 ## Tests Advised report links (version 0.1.0)
 
 Owners and Editors can use **Link Existing** to choose a saved report or **+ Upload Result** to start a new upload with the visit and test preselected. Review offers **Marks Advised Test Complete** chips for pending tests across visits. The save transaction links selected tests to the saved report sections. The Completed checklist and OPD visit chips open the original file through the authorized viewer or highlight the report in Timeline. Deleted reports leave a plain Completed label.

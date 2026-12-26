@@ -52,19 +52,56 @@ const MARKER_ALIASES: Record<string, string[]> = {
   pdw: ["pdw", "platelet distribution width", "pdw (platelet distribution width)"],
   pct: ["pct", "platelet haematocrit", "plateletcrit", "pct (platelet haematocrit)"],
 
+  // Match specific test names so fasting, post-meal and average glucose stay separate.
   // ─── Diabetes / Glucose ──────────────────────────────────────────
-  hba1c: ["hba1c", "hba1c - glycated haemoglobin", "hba1c - glycated hb", "glycated hemoglobin", "glycated haemoglobin", "glycosylated hemoglobin", "glycosylated haemoglobin", "glycosylated hemoglobin (hba1c)", "glycosylated haemoglobin (hba1c)", "hba1c (glycosylated hemoglobin)", "glycated hemoglobin (hba1c)", "glycated haemoglobin (hba1c)", "hemoglobin a1c", "haemoglobin a1c", "ghb", "a1c"],
-  fasting_glucose: ["fasting glucose", "fasting blood sugar", "fasting blood sugar (fbs)", "fasting glucose (fbs)", "fbs", "glucose fasting", "blood glucose fasting", "fasting plasma glucose", "glucose, fasting", "fasting glucose- fbs", "fasting blood sugar(glucose)"],
-  pp_glucose: ["pp glucose", "post prandial glucose", "post prandial blood sugar", "ppbs", "postprandial glucose", "2hr pp glucose", "glucose post prandial, pp", "post prandial blood sugar", "postprandial glucose - ppbs"],
+  hba1c: [
+    "hba1c", "hba1c - glycated haemoglobin", "hba1c - glycated hb", "glycated hemoglobin",
+    "glycated haemoglobin", "glycosylated hemoglobin", "glycosylated haemoglobin",
+    "glycosylated hemoglobin (hba1c)", "glycosylated haemoglobin (hba1c)",
+    "hba1c (glycosylated hemoglobin)", "glycated hemoglobin (hba1c)", "glycated haemoglobin (hba1c)",
+    "hemoglobin a1c", "haemoglobin a1c", "ghb", "a1c", "hb a1c", "glycosylated hb", "glycated hb",
+    "hba1c glycated hemoglobin", "hba1c glycosylated haemoglobin", "hba1c glycosylated hemoglobin",
+  ],
+  fasting_glucose: [
+    "fasting glucose", "fasting blood sugar", "fasting blood sugar (fbs)", "fasting glucose (fbs)", "fbs",
+    "glucose fasting", "blood glucose fasting", "fasting plasma glucose", "glucose, fasting",
+    "fasting glucose- fbs", "fasting blood sugar(glucose)", "fpg", "fbg", "fasting blood glucose",
+    "glucose fasting f", "glucose f", "glucose fasting fbs", "fasting glucose f", "fasting sugar",
+    "fasting blood sugar glucose", "blood sugar fasting",
+  ],
+  pp_glucose: [
+    "pp glucose", "post prandial glucose", "post prandial blood sugar", "ppbs", "postprandial glucose",
+    "2hr pp glucose", "glucose post prandial, pp", "postprandial glucose - ppbs", "glucose pp",
+    "blood sugar pp", "pp blood sugar", "pp blood glucose", "postprandial blood glucose",
+    "postprandial plasma glucose", "glucose postprandial", "glucose postprandial ppbs",
+    "postprandial glucose pp", "2 hour postprandial glucose",
+  ],
   random_glucose: ["random glucose", "random blood sugar", "rbs", "glucose random"],
-  mean_blood_glucose: ["mean blood glucose", "estimated average glucose", "eag", "average blood glucose", "average plasma glucose", "estimated average blood glucose"],
+  mean_blood_glucose: [
+    "mean blood glucose", "estimated average glucose", "eag", "average blood glucose",
+    "average plasma glucose", "estimated average blood glucose", "average estimated glucose",
+    "average estimated blood glucose", "average glucose", "mean glucose", "abg",
+  ],
 
   // ─── Lipids ──────────────────────────────────────────────────────
-  total_cholesterol: ["total cholesterol", "cholesterol total", "cholesterol - total", "cholesterol", "serum cholesterol"],
-  ldl: ["ldl", "ldl cholesterol", "ldl-cholesterol", "low density lipoprotein", "ldl direct"],
-  hdl: ["hdl", "hdl cholesterol", "hdl-cholesterol", "high density lipoprotein"],
+  total_cholesterol: [
+    "total cholesterol", "cholesterol total", "cholesterol - total", "cholesterol", "serum cholesterol",
+    "total chol", "cholesterol tc", "total cholesterol tc",
+  ],
+  ldl: [
+    "ldl", "ldl cholesterol", "ldl-cholesterol", "low density lipoprotein", "ldl direct", "ldl c",
+    "ldl cholesterol direct", "direct ldl cholesterol", "ldl cholesterol calculated",
+    "low density lipoprotein cholesterol",
+  ],
+  hdl: [
+    "hdl", "hdl cholesterol", "hdl-cholesterol", "high density lipoprotein", "hdl c",
+    "hdl cholesterol direct", "direct hdl cholesterol", "hdl direct",
+    "high density lipoprotein cholesterol",
+  ],
   vldl: ["vldl", "vldl cholesterol", "vldl-cholesterol", "very low density lipoprotein"],
-  triglycerides: ["triglycerides", "tg", "serum triglycerides"],
+  triglycerides: [
+    "triglycerides", "tg", "serum triglycerides", "triglyceride", "tgl", "trig",
+  ],
   non_hdl: ["non hdl cholesterol", "non-hdl", "non hdl"],
   chol_hdl_ratio: ["cholesterol / hdl ratio", "total cholesterol / hdl", "chol/hdl", "cho/hdl ratio", "cholesterol/hdl", "tc/hdl cholesterol ratio", "total cholesterol/hdl cholesterol ratio"],
 
@@ -81,7 +118,9 @@ const MARKER_ALIASES: Record<string, string[]> = {
   ggt: ["ggt", "gamma gt", "gamma glutamyl transferase", "ggtp", "gamma glutamyl transferase"],
 
   // ─── Kidney (KFT/RFT) ───────────────────────────────────────────
-  creatinine: ["creatinine", "serum creatinine", "creatinine serum"],
+  creatinine: [
+    "creatinine", "serum creatinine", "creatinine serum", "sr. creatinine",
+  ],
   urea: ["urea", "blood urea", "serum urea"],
   uric_acid: ["uric acid", "serum uric acid"],
   egfr: ["egfr", "estimated gfr", "gfr", "estimated glomerular filtration rate", "est. glomerular filtration rate"],
@@ -91,15 +130,27 @@ const MARKER_ALIASES: Record<string, string[]> = {
   calcium: ["calcium", "serum calcium", "calcium total"],
 
   // ─── Thyroid ─────────────────────────────────────────────────────
-  tsh: ["tsh", "thyroid stimulating hormone", "thyroid stimulating hormone (tsh)", "tsh (thyroid stimulating hormone)"],
+  tsh: [
+    "tsh", "thyroid stimulating hormone", "thyroid stimulating hormone (tsh)",
+    "tsh (thyroid stimulating hormone)", "tsh ultrasensitive",
+    "thyroid stimulating hormone ultrasensitive", "thyroid stimulating hormone tsh", "tsh 3rd generation",
+    "thyrotropin",
+  ],
   t3: ["t3", "total t3", "triiodothyronine"],
   t4: ["t4", "total t4", "thyroxine", "total thyroxine", "tetraiodothyronine"],
   ft3: ["ft3", "free t3", "free triiodothyronine"],
   ft4: ["ft4", "free t4", "free thyroxine", "free thyroxine"],
 
   // ─── Vitamins / minerals ────────────────────────────────────────
-  vitamin_d: ["vitamin d", "25-oh vitamin d", "25 hydroxy vitamin d", "vitamin d3", "vitamin d total", "total vitamin d", "vitamin d 25 hydroxy", "vitamin d, 25 - hydroxy"],
-  vitamin_b12: ["vitamin b12", "b12", "cyanocobalamin", "cobalamin"],
+  vitamin_d: [
+    "vitamin d", "25-oh vitamin d", "25 hydroxy vitamin d", "vitamin d3", "vitamin d total",
+    "total vitamin d", "vitamin d 25 hydroxy", "vitamin d, 25 - hydroxy", "25 oh vitamin d total",
+    "25 hydroxy vitamin d total", "vitamin d 25 oh", "vitamin d 25 oh total", "vitamin d 25 hydroxy total",
+    "25 hydroxyvitamin d", "25 oh d",
+  ],
+  vitamin_b12: [
+    "vitamin b12", "b12", "cyanocobalamin", "cobalamin", "vit b12", "vitamin b12 cobalamin",
+  ],
   iron: ["iron", "serum iron", "iron serum"],
   ferritin: ["ferritin", "serum ferritin"],
   tibc: ["tibc", "total iron binding capacity"],
@@ -120,10 +171,11 @@ const CANONICAL_NAMES: Record<string, string> = {
   pct: "PCT",
   hba1c: "HbA1c",
   fasting_glucose: "Fasting Glucose",
-  pp_glucose: "Postprandial Glucose",
+  pp_glucose: "PP Glucose",
+  mean_blood_glucose: "Average Blood Glucose",
   random_glucose: "Random Glucose",
-  ldl: "LDL",
-  hdl: "HDL",
+  ldl: "LDL Cholesterol",
+  hdl: "HDL Cholesterol",
   vldl: "VLDL",
   chol_hdl_ratio: "Cholesterol / HDL Ratio",
   sgot: "AST",
@@ -191,6 +243,7 @@ export function stripBiomarkerNameNoise(printed: string): string {
     .replace(/^(?:s\.|uri\.)\s*/g, "")
     .replace(urinary ? /$^/ : /\bblood\b/g, " ")
     .replace(/competitive binding immunoassay/g, "")
+    .replace(/\bhplc\b/g, " ")
     .replace(/(?:^|\s)f-\s*/g, " ")
     .replace(/[-.,/\s]+$/g, "")
     .replace(/^[\s.,-]+/g, "")
@@ -210,9 +263,8 @@ function canonicalize(s: string): string {
  * reports as long as the lab uses the same printed name on both.
  */
 export function normalizeMarkerName(printed: string): string {
-  const key = canonicalize(printed);
   const cleanedKey = canonicalize(stripBiomarkerNameNoise(printed));
-  return aliasToCanonical.get(key) || aliasToCanonical.get(cleanedKey) || cleanedKey;
+  return aliasToCanonical.get(canonicalize(printed)) || aliasToCanonical.get(cleanedKey) || cleanedKey;
 }
 
 /** Normalize names for storage while retaining the printed label separately. */
