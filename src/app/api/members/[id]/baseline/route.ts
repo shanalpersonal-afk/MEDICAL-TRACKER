@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole } from "@/lib/auth/member-access";
 import { prisma } from "@/lib/db/prisma";
-import { normalizeBaselineEntries } from "../../medical-baseline";
+import { baselineFields, baselineUpdate } from "./fields";
 
-const baselineList = z.array(z.string()).transform(normalizeBaselineEntries);
-const baselinePatch = z.object({
-  allergies: baselineList.optional(),
-  chronicConditions: baselineList.optional(),
-  pastSurgeries: baselineList.optional(),
-}).strict().refine(data => Object.keys(data).length > 0);
+const baselinePatch = baselineFields.refine(data => Object.keys(data).length > 0);
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -25,10 +19,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       if (!parsed.success) return NextResponse.json({ error: "Invalid medical baseline" }, { status: 400 });
 
-      const { allergies, chronicConditions, pastSurgeries } = parsed.data;
       await tx.member.update({
         where: { id, is_deleted: false },
-        data: { allergies, chronicConditions, chronic_conditions: chronicConditions, pastSurgeries },
+        data: baselineUpdate(parsed.data),
       });
       return NextResponse.json({ success: true });
     }, { isolationLevel: "Serializable" });

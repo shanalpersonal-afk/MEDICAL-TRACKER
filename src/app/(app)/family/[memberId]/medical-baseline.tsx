@@ -7,30 +7,113 @@ import { normalizeBaselineEntries, type MedicalBaseline } from "@/app/api/member
 
 const baselineGroups = [
   {
-    field: "allergies",
-    label: "Allergies",
-    color: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200",
-    suggestions: ["Penicillin", "Sulfa drugs"],
-    example: "Add an allergy",
-  },
-  {
     field: "chronicConditions",
     label: "Chronic Conditions",
     color: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200",
-    suggestions: ["Diabetes", "Hypertension", "Hypothyroid", "Asthma"],
-    example: "Add a condition",
+    suggestions: [
+      "Diabetes", "Hypertension", "Hypothyroid", "Asthma", "Heart Disease",
+      "Kidney Disease", "Thyroid", "High Cholesterol", "Arthritis", "COPD",
+    ],
+    example: "Add custom condition...",
+  },
+  {
+    field: "allergies",
+    label: "Allergies",
+    color: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200",
+    suggestions: ["Penicillin", "Sulfa drugs", "Dust", "Pollen", "Peanuts", "Shellfish", "Latex", "Milk", "Eggs", "Other"],
+    example: "Add custom allergy...",
   },
   {
     field: "pastSurgeries",
     label: "Past Surgeries",
     color: "bg-muted text-foreground",
     suggestions: [],
-    example: "Cataract Right Eye (2023)",
+    example: "Add custom surgery...",
   },
 ] as const;
 
-type BaselineField = keyof MedicalBaseline;
 const emptyInputs = { allergies: "", chronicConditions: "", pastSurgeries: "" };
+
+export function useBaselineEditor(baseline: MedicalBaseline) {
+  const inputId = useId();
+  const [original, setOriginal] = useState(baseline);
+  const [draft, setDraft] = useState(baseline);
+  const [inputs, setInputs] = useState(emptyInputs);
+
+  function reset() {
+    setOriginal(baseline);
+    setDraft(baseline);
+    setInputs(emptyInputs);
+  }
+
+  function changes() {
+    const changes: Partial<MedicalBaseline> = {};
+    for (const { field } of baselineGroups) {
+      // Include text still in the input when the user saves.
+      const entries = normalizeBaselineEntries([...draft[field], inputs[field]]);
+      if (JSON.stringify(entries) !== JSON.stringify(original[field])) changes[field] = entries;
+    }
+    return changes;
+  }
+
+  const fields = baselineGroups.map(({ field, label, color, suggestions, example }) => {
+    const presets: readonly string[] = suggestions;
+    const selected = new Set(draft[field].map(entry => entry.toLowerCase()));
+    const isPreset = (entry: string) => presets.some(item => item.toLowerCase() === entry.toLowerCase());
+
+    function toggle(entry: string) {
+      const key = entry.toLowerCase();
+      const entries = selected.has(key)
+        ? draft[field].filter(value => value.toLowerCase() !== key)
+        : [...draft[field], entry];
+      setDraft({ ...draft, [field]: entries });
+    }
+
+    // Enter and + Add turn typed text into a chip using the same rules as Save.
+    function addCustomEntry() {
+      setDraft({ ...draft, [field]: normalizeBaselineEntries([...draft[field], inputs[field]]) });
+      setInputs({ ...inputs, [field]: "" });
+    }
+
+    return (
+      <div key={field} className="space-y-2">
+        <label htmlFor={inputId + field} className="text-sm font-semibold">{label}</label>
+        <div className="flex flex-wrap gap-1.5 text-sm">
+          {presets.map(item => {
+            const active = selected.has(item.toLowerCase());
+            return (
+              <button key={item} type="button" aria-pressed={active} onClick={() => toggle(item)}
+                className={`rounded-full border px-3 py-1.5 ${active ? color : "hover:bg-muted"}`}>
+                {item}
+              </button>
+            );
+          })}
+          {draft[field].filter(entry => !isPreset(entry)).map(entry => (
+            <button key={entry} type="button" aria-label={`Remove ${entry}`} onClick={() => toggle(entry)}
+              className={`inline-flex max-w-full items-center gap-1 rounded-full px-3 py-1.5 ${color}`}>
+              <span className="break-words">{entry}</span><X className="h-4 w-4 shrink-0" />
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <input id={inputId + field} value={inputs[field]} placeholder={example}
+            className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-sm"
+            onChange={event => setInputs({ ...inputs, [field]: event.target.value })}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                addCustomEntry();
+              }
+            }} />
+          <button type="button" disabled={!inputs[field].trim()} onClick={addCustomEntry}
+            className="rounded-lg border px-3 text-sm font-medium disabled:opacity-50">+ Add</button>
+        </div>
+      </div>
+    );
+  });
+
+  return { fields, changes, reset };
+}
 
 export function MedicalBaselineStrip({ memberId, baseline, canWrite, reload }: {
   memberId: string;
@@ -40,38 +123,18 @@ export function MedicalBaselineStrip({ memberId, baseline, canWrite, reload }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [draft, setDraft] = useState(baseline);
-  const [inputs, setInputs] = useState(emptyInputs);
+  const editor = useBaselineEditor(baseline);
   const [saving, setSaving] = useState(false);
   const hasEntries = baselineGroups.some(({ field }) => baseline[field].length > 0);
 
   function openBaselineEditor() {
-    setDraft(baseline);
-    setInputs(emptyInputs);
+    editor.reset();
     dialog.current?.showModal();
   }
 
-  function addBaselineEntry(field: BaselineField, entry: string) {
-    setDraft(current => ({ ...current, [field]: normalizeBaselineEntries([...current[field], entry]) }));
-  }
-
-  function addCustomEntry(field: BaselineField) {
-    addBaselineEntry(field, inputs[field]);
-    setInputs(current => ({ ...current, [field]: "" }));
-  }
-
-  function removeBaselineEntry(field: BaselineField, entry: string) {
-    setDraft(current => ({ ...current, [field]: current[field].filter(value => value !== entry) }));
-  }
-
-  // Include text still in the inputs when Save is tapped.
   async function saveMedicalBaseline() {
     if (saving) return;
-    const changes: Partial<MedicalBaseline> = {};
-    for (const { field } of baselineGroups) {
-      const entries = normalizeBaselineEntries([...draft[field], inputs[field]]);
-      if (JSON.stringify(entries) !== JSON.stringify(baseline[field])) changes[field] = entries;
-    }
+    const changes = editor.changes();
     if (!Object.keys(changes).length) {
       dialog.current?.close();
       return;
@@ -135,38 +198,7 @@ export function MedicalBaselineStrip({ memberId, baseline, canWrite, reload }: {
               className="rounded-full p-2 hover:bg-muted"><X className="h-4 w-4" /></button>
           </div>
           <fieldset disabled={saving} className="mt-3 space-y-5">
-            {baselineGroups.map(({ field, label, color, suggestions, example }) => (
-              <div key={field} className="space-y-2">
-                <label htmlFor={titleId + field} className="text-sm font-semibold">{label}</label>
-                <div className="flex gap-2">
-                  <input id={titleId + field} value={inputs[field]} placeholder={example}
-                    className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-2 text-sm"
-                    onChange={event => setInputs({ ...inputs, [field]: event.target.value })}
-                    onKeyDown={event => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        addCustomEntry(field);
-                      }
-                    }} />
-                  <button type="button" disabled={!inputs[field].trim()} onClick={() => addCustomEntry(field)}
-                    className="rounded-lg border px-3 text-sm font-medium disabled:opacity-50">Add</button>
-                </div>
-                <div className="flex flex-wrap gap-1.5 text-xs">
-                  {draft[field].map(entry => (
-                    <button key={entry} type="button" aria-label={`Remove ${entry}`}
-                      onClick={() => removeBaselineEntry(field, entry)}
-                      className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1.5 ${color}`}>
-                      <span className="break-words">{entry}</span><X className="h-3.5 w-3.5 shrink-0" />
-                    </button>
-                  ))}
-                  {suggestions.filter(item => !draft[field].some(entry => entry.toLowerCase() === item.toLowerCase()))
-                    .map(item => (
-                      <button key={item} type="button" onClick={() => addBaselineEntry(field, item)}
-                        className="rounded-full border px-2.5 py-1.5 hover:bg-muted">+ {item}</button>
-                    ))}
-                </div>
-              </div>
-            ))}
+            {editor.fields}
             <button type="button" onClick={saveMedicalBaseline}
               className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground disabled:opacity-60">
               {saving ? "Saving…" : "Save"}

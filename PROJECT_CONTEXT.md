@@ -1,5 +1,33 @@
 # Project Context
 
+## Collapsible Records Timeline Months (version 0.1.0)
+
+Made individual month groups collapsible in `member-timeline.tsx`. The newest month opens by default, month headers show a chevron and record count, and active search or filters expand matching groups. Month open and closed choices are tracked for the current timeline view.
+
+| File | Changes |
+| --- | --- |
+| `src/app/(app)/family/[memberId]/member-timeline.tsx` | Clickable month headers, record count badges, default expansion and filtered month expansion |
+
+**Status.** Version 0.1.0. Typecheck passing, ready to build and deploy.
+
+**Next steps.** Build, push to GitHub/Vercel and verify collapsible months on mobile.
+
+## Edit Member and Medical Baseline (version 0.1.0)
+
+Edit Member and the Medical Baseline modal share custom text inputs for Chronic Conditions, Allergies and Past Surgeries. Press Enter or + Add to create a removable chip. Save also includes text still in the inputs. Conditions and allergies have quick picks, with Allergies in its own section. Both editors trim entries and deduplicate case-insensitively.
+
+The member API combines legacy conditions with current entries and mirrors changes to both stored condition lists. Owners and Editors can update individual lists. The profile card and PDF use the authorized server profile. AI summaries consume the saved baseline through the existing clinical history flow.
+
+- `src/app/(app)/family/[memberId]/edit/page.tsx` uses a page-local profile form and submits changed baseline lists with the profile. The owner's local copy receives the saved conditions and allergies.
+- `src/app/(app)/family/[memberId]/medical-baseline.tsx` provides shared chip controls, including the existing modal suggestions and additional common presets.
+- `src/app/api/members/[id]/route.ts` merges legacy values on read and saves profile details and baseline changes in one transaction.
+- `src/app/api/members/[id]/baseline/fields.ts` shares list validation and legacy field updates with `src/app/api/members/[id]/baseline/route.ts`.
+- `PROJECT_CONTEXT.md` records this handoff.
+
+**Status.** Version 0.1.0. Typecheck passing, ready to build and deploy. Mocked route checks covered partial edits, legacy values, duplicate entries, removals, invalid inputs and Viewer restrictions. The original shared form was outside the requested scan scope, so its exact preset list remains unverified.
+
+**Next steps.** Run `npm run build` and push to GitHub for Vercel deployment. Add “Enlarged Prostate” on Vijay's profile and verify the saved chip in Edit Member, Medical Baseline, the PDF export and a refreshed AI Summary. Test editing an allergy and adding “Angioplasty (2021)” from the modal.
+
 ## Member Insights health evolution (version 0.1.0)
 
 Owned and shared profiles now show Core Health Trackers and Scan & Diagnostic Evolution between the AI Clinical Summary and the existing biomarker priorities. Diabetes Control, Lipid Profile, Thyroid and Liver & Kidney cards include normal readings, flags and changes across comparable dates. Expanded charts show multiple markers with legend toggles and separate scales for different units. Scan timelines show repeat modalities first, with chronological impressions and a View File link for each available original.

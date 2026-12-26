@@ -255,6 +255,10 @@ export function MemberTimeline(props: TimelineProps) {
   const [specialty, setSpecialty] = useState("");
   const [diagnosis, setDiagnosis] = useState("");
   const [focusedReportId, setFocusedReportId] = useState("");
+  // Track month headers the user has opened while the current filter is active.
+  const [expandedMonths, setExpandedMonths] = useState<Set<string>>(() => new Set());
+  const [collapsedMonths, setCollapsedMonths] = useState<Set<string>>(() => new Set());
+  const hasActiveFilter = !!(search.trim() || type || specialty || diagnosis);
   const [page, setPage] = useState<TimelineRecord[]>([]);
   const [offset, setOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
@@ -374,16 +378,40 @@ export function MemberTimeline(props: TimelineProps) {
           select={(value) => { resetPage(); setDiagnosis(value); }} />}
       </div>}
       <div className="ml-2 space-y-6 border-l border-border pl-5">
-        {groupRecordsByMonth(visible).map(([month, entries]) => (
-          <section key={month} className="space-y-3">
-            <h3 className="relative font-bold before:absolute before:-left-[25px] before:top-2 before:size-2 before:rounded-full before:bg-primary">{month}</h3>
-            {entries.map((record) => page.includes(record)
-              ? <MemberRecordCard key={record.id} record={record} canWrite={canWrite} reload={refreshTimeline}
-                  navigation={navigation} highlighted={record.id === focusedReportId}
-                  owned={owned} hasLocalRecord={localIds?.has(record.id)} />
-              : <RecordCard key={record.id} record={record} />)}
-          </section>
-        ))}
+        {groupRecordsByMonth(visible).map(([month, entries], index) => {
+          // Newest month opens by default. Filtered results always open their month.
+          const expanded = hasActiveFilter || expandedMonths.has(month) ||
+            (!collapsedMonths.has(month) && index === 0);
+          const toggleMonth = () => {
+            setExpandedMonths(current => {
+              const next = new Set(current);
+              if (expanded) next.delete(month);
+              else next.add(month);
+              return next;
+            });
+            setCollapsedMonths(current => {
+              const next = new Set(current);
+              if (expanded) next.add(month);
+              else next.delete(month);
+              return next;
+            });
+          };
+          return (
+            <section key={month} className="space-y-3">
+              <button type="button" aria-expanded={expanded} onClick={toggleMonth}
+                className="relative flex min-h-11 w-full items-center gap-2 text-left font-bold before:absolute before:-left-[25px] before:top-4 before:size-2 before:rounded-full before:bg-primary">
+                <ChevronDown className={`size-4 shrink-0 transition-transform ${expanded ? "" : "-rotate-90"}`} />
+                <span>{month}</span>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">{entries.length}</span>
+              </button>
+              {expanded && entries.map((record) => page.includes(record)
+                ? <MemberRecordCard key={record.id} record={record} canWrite={canWrite} reload={refreshTimeline}
+                    navigation={navigation} highlighted={record.id === focusedReportId}
+                    owned={owned} hasLocalRecord={localIds?.has(record.id)} />
+                : <RecordCard key={record.id} record={record} />)}
+            </section>
+          );
+        })}
       </div>
       {loading && <p role="status" className="text-center text-sm text-muted-foreground">Loading records…</p>}
       {error && <p role="alert" className="text-center text-sm">{error} <button className="underline" onClick={() => setRetry(retry + 1)}>Retry</button></p>}

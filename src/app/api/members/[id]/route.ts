@@ -1,9 +1,26 @@
+import { z } from "zod";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { canWriteMember, getMemberAccessRole, memberAccessWhere, normalizeEmail, resolveMemberAccessRole } from "@/lib/auth/member-access";
 import { memberSchema } from "@/lib/utils/validators";
 import { deleteMedicalFiles } from "@/app/api/uploadthing/medical-file";
+import { normalizeBaselineEntries } from "../medical-baseline";
+import { baselineFields, baselineUpdate } from "./baseline/fields";
+
+const profilePatch = z.object({
+  baseline: baselineFields.optional(),
+  ...baselineFields.shape,
+  chronic_conditions: baselineFields.shape.chronicConditions,
+  conditions: baselineFields.shape.chronicConditions,
+});
+
+function mergedConditions(profile: { chronicConditions: string[]; chronic_conditions: string[]; conditions?: string[] }) {
+  // Keep entries from older profiles even when the newer list already has values.
+  return normalizeBaselineEntries([
+    ...profile.chronicConditions, ...profile.chronic_conditions, ...(profile.conditions ?? []),
+  ]);
+}
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -22,8 +39,12 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     const { member_access, records, medicines, user: owner, ...profile } = member;
     const accessRole = resolveMemberAccessRole(user.id, { ...profile, member_access });
+    const chronicConditions = mergedConditions(profile);
     return NextResponse.json({
-      member: { ...profile, accessRole, isShared: accessRole !== "OWNER", sharedByName: accessRole !== "OWNER" ? owner.name : null },
+      member: {
+        ...profile, chronicConditions, chronic_conditions: chronicConditions, accessRole,
+        isShared: accessRole !== "OWNER", sharedByName: accessRole !== "OWNER" ? owner.name : null,
+      },
       records: records.filter((record) => !record.is_deleted),
       deletedRecordIds: accessRole === "OWNER" ? records.filter((record) => record.is_deleted).map((record) => record.id) : [],
       medicines,
@@ -39,23 +60,45 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const user = await getAuthenticatedUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await params;
-    const parsed = memberSchema.safeParse(await request.json().catch(() => null));
+    const body = await request.json().catch(() => null);
+    const parsed = memberSchema.safeParse(body);
+    const lists = profilePatch.safeParse(body);
     return await prisma.$transaction(async (tx) => {
       const role = await getMemberAccessRole(user.id, user.email, id, tx);
       if (!canWriteMember(role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-      if (!parsed.success) return NextResponse.json({ error: "Invalid profile details" }, { status: 400 });
-      const member = await tx.member.findUniqueOrThrow({ where: { id }, select: { selfUserId: true } });
-      const { name, relation, date_of_birth, blood_group, gender, allergies, chronic_conditions, emergency_contact_name, emergency_contact_phone, avatar_url } = parsed.data;
-      // Keep the existing profile editor and Medical Baseline in sync.
-      await tx.member.update({
+      if (!parsed.success || !lists.success) return NextResponse.json({ error: "Invalid profile details" }, { status: 400 });
+      const member = await tx.member.findUniqueOrThrow({
+        where: { id },
+        select: { selfUserId: true, chronicConditions: true, chronic_conditions: true },
+      });
+      const { name, relation, date_of_birth, blood_group, gender, emergency_contact_name, emergency_contact_phone, avatar_url } = parsed.data;
+      const { baseline, chronicConditions, chronic_conditions, conditions, allergies, pastSurgeries } = lists.data;
+      // A partial edit must leave untouched lists alone, even when the form schema supplies defaults.
+      const changes = baseline ?? { allergies, pastSurgeries, chronicConditions };
+      if (!baseline && (chronic_conditions || conditions)) {
+        changes.chronicConditions = mergedConditions({
+          chronicConditions: chronicConditions ?? [],
+          chronic_conditions: chronic_conditions ?? [],
+          conditions,
+        });
+      }
+      const saved = mergedConditions(member);
+      if (!changes.chronicConditions && (
+        JSON.stringify(saved) !== JSON.stringify(member.chronicConditions) ||
+        JSON.stringify(saved) !== JSON.stringify(member.chronic_conditions)
+      )) {
+        changes.chronicConditions = saved;
+      }
+      const updated = await tx.member.update({
         where: { id, is_deleted: false },
+        select: { chronicConditions: true, allergies: true, pastSurgeries: true },
         data: {
           name, relation: member.selfUserId ? "self" : relation, date_of_birth, blood_group, gender,
-          allergies, chronic_conditions, chronicConditions: chronic_conditions,
+          ...baselineUpdate(changes),
           emergency_contact_name, emergency_contact_phone, avatar_url,
         },
       });
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, baseline: updated });
     }, { isolationLevel: "Serializable" });
   } catch (error) {
     console.error("PATCH member failed", error);
